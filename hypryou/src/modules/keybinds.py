@@ -22,7 +22,21 @@ ICONS = {
     "down": "arrow_downward",
     "right": "arrow_right",
     "left": "arrow_left",
-    "space": "space_bar"
+    "space": "space_bar",
+    # Media and laptop keys, shown as "Xf86monbrightnessup" otherwise
+    "xf86monbrightnessup": "brightness_high",
+    "xf86monbrightnessdown": "brightness_low",
+    "xf86audioraisevolume": "volume_up",
+    "xf86audiolowervolume": "volume_down",
+    "xf86audiomute": "volume_off",
+    "xf86audiomicmute": "mic_off",
+    "xf86audioplay": "play_pause",
+    "xf86audiopause": "play_pause",
+    "xf86audionext": "skip_next",
+    "xf86audioprev": "skip_previous",
+    "xf86audiostop": "stop",
+    "xf86touchpadtoggle": "touchpad_mouse",
+    "xf86bluetooth": "bluetooth"
 }
 
 REPLACE = {
