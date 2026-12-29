@@ -36,6 +36,12 @@ key_binds = (
         Category.TOOLS
     ),
     KeyBind(
+        (main_mod,),
+        "plasmayouctl toggle_window apps_menu",
+        "App Launcher",
+        Category.TOOLS
+    ),
+    KeyBind(
         (main_mod, "SPACE"),
         "plasmayouctl toggle_window apps_menu",
         "App Launcher",

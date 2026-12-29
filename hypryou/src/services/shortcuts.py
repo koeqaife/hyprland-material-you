@@ -43,6 +43,8 @@ MODIFIERS = {
     "MOD4": 0x10000000
 }
 SHIFT = MODIFIERS["SHIFT"]
+# On its own it's a key, and KDE runs it when it's let go
+LONE_SUPER = 0x01000022
 KEYS = {
     "ESCAPE": 0x01000000, "TAB": 0x01000001, "BACKSPACE": 0x01000003,
     # The one on the keypad has a modifier of its own
@@ -144,11 +146,13 @@ def parse_key(parts: t.Iterable[str]) -> int | None:
     """What Qt calls this combination, with the keyboard layout that's on"""
     names = [to_name(part) for part in parts]
     keys = [name for name in names if name not in MODIFIERS]
-    if len(keys) != 1:
-        return None
     modifiers = 0
     for name in names:
         modifiers |= MODIFIERS.get(name, 0)
+    if not keys and modifiers == MODIFIERS["SUPER"]:
+        return LONE_SUPER
+    if len(keys) != 1:
+        return None
     name, = keys
     if not modifiers & ~SHIFT and not ALONE.fullmatch(name):
         return None  # Nobody could type that anymore

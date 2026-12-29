@@ -97,7 +97,7 @@ The `s` also removes what only PlasmaYou needed. One of those is KDE Rounded Cor
 
 | Keys | What it does |
 | --- | --- |
-| `Meta` + `Space` | App launcher |
+| `Meta`, or `Meta` + `Space` | App launcher |
 | `Meta` + `W` | Sidebar |
 | `Meta` + `D` | Settings |
 | `Meta` + `A` | Open windows |
@@ -107,9 +107,10 @@ The `s` also removes what only PlasmaYou needed. One of those is KDE Rounded Cor
 | `Meta` + `L` | Lock screen |
 | `Meta` + `Return` / `B` / `E` | Terminal / browser / files |
 | `Meta` + `Q` | Close the window |
-| `Meta` + `F` / `T` / `G` | Fullscreen / floating / stack all windows |
+| `Meta` + `F` | Fullscreen |
+| `Meta` + `T` / `G` | Floating / stack all windows, only with tiling |
 | `Meta` + arrows | Focus another window |
-| `Meta` + `Shift` + arrows | Resize the window |
+| `Meta` + `Shift` + arrows | Resize the window, only with tiling |
 | `Meta` + `1` to `0` | Switch workspace |
 | `Meta` + `Shift` + `1` to `0` | Move the window to a workspace, and follow it |
 | `Meta` + `Ctrl` + `1` to `0` | Move the window to a workspace, and stay |
