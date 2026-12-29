@@ -133,7 +133,9 @@ class AppsBox(gtk.Box):
         self.search_box.append(self.entry_icon)
         self.search_box.append(self.entry)
         self.entry_handlers = (
-            self.entry.connect("notify::text", self.on_search),
+            self.entry.connect(
+                "notify::text", sync_debounce(150)(self.on_search)
+            ),
             self.entry.connect("activate", self.on_entry_enter)
         )
 
@@ -142,7 +144,7 @@ class AppsBox(gtk.Box):
         self.append(self.search_box)
         self.append(self.scrollable)
 
-        self.update_apps(apps.value)
+        # Opening the window reloads them, and that fills the list
         self.handler_id = apps.watch(self.update_apps)
 
         self.last_highest: AppItem | None = None
@@ -151,10 +153,12 @@ class AppsBox(gtk.Box):
             weakref.finalize(self, lambda: logger.debug("AppsBox finalized"))
 
     def on_entry_enter(self, *args: t.Any) -> None:
+        # It can be faster than the search, and then it would start an app
+        # that only fits the first letters
+        self.on_search()
         if self.last_highest:
             self.last_highest.launch()
 
-    @sync_debounce(150)
     def on_search(self, *args: t.Any) -> None:
         text = self.entry.get_text()
         if not text or not text.strip():
@@ -234,6 +238,7 @@ class AppsBox(gtk.Box):
             self.list.remove(widget)
 
         self.sort_by_frequent()
+        self.on_search()  # Somebody can be faster than the list
 
 
 class AppsWindow(widget.LayerWindow):
@@ -263,7 +268,9 @@ class AppsWindow(widget.LayerWindow):
             )
 
     def on_show(self) -> None:
-        glib.idle_add(apps_reload)
+        # Not before the window is there and has the keyboard. The list takes
+        # a while, and what's typed until then would go to the window behind
+        glib.timeout_add(100, apps_reload, priority=glib.PRIORITY_LOW)
         if not self._child:
             self._child = AppsBox()
             self.set_child(self._child)
