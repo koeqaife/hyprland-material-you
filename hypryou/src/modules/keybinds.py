@@ -95,8 +95,8 @@ class KeybindsBox(gtk.FlowBox):
         )
         binds = get_saved_binds()
         working = {
-            bind.name for bind, _, key, owner in resolve(binds)
-            if key is not None and owner is bind
+            bind.name for bind, shortcut, key, owner in resolve(binds)
+            if key is not None and owner is shortcut
         }
         for category, icon in CATEGORIES.items():
             shown = [
