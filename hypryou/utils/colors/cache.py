@@ -1,5 +1,6 @@
 import typing as t
 import json
+import os
 from config import color_templates
 from os.path import join
 from .schemes import ColorScheme
@@ -37,11 +38,22 @@ def save_scheme(scheme: ColorScheme) -> None:
         json.dump(_colors_dict(scheme), f, indent=2)
 
 
+def is_older_than(folder: str) -> bool:
+    """Whether an update of PlasmaYou brought new files since then. The dates
+    in a package are from its build, so it's when they were put there"""
+    return (
+        not os.path.exists(colors_json)
+        or os.path.getmtime(colors_json) < max(
+            os.stat(path).st_ctime for path in (folder, *os.scandir(folder))
+        )
+    )
+
+
 def load_scheme() -> ColorScheme:
     try:
         with open(colors_json) as f:
             return get_cache_object(f.read())
-    except (json.JSONDecodeError, FileNotFoundError, ValueError):
+    except Exception:  # It's only a cache, the shell has to start without it
         return ColorScheme(
             False, {}, {}, 0, None, None, None, None
         )

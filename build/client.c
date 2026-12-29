@@ -1,3 +1,5 @@
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -13,28 +15,20 @@ int main(int argc, char *argv[])
     struct sockaddr_un addr;
     char buffer[BUFFER_SIZE];
 
-    const char *instance = getenv("HYPRLAND_INSTANCE_SIGNATURE");
-    if (!instance)
+    // config.py makes the same one
+    const char *runtime_dir = getenv("XDG_RUNTIME_DIR");
+    const char *display = getenv("WAYLAND_DISPLAY");
+    if (!runtime_dir || !display)
     {
-        fprintf(stderr, "HYPRLAND_INSTANCE_SIGNATURE is not set.\n");
+        fprintf(stderr, "XDG_RUNTIME_DIR or WAYLAND_DISPLAY is not set.\n");
         return 1;
     }
-
-    const char *base_dir = getenv("HYPRYOU_SOCKET_DIR");
-    if (!base_dir) {
-        const char *user = getenv("USER");
-        if (!user) {
-            user = "unknown";
-        }
-
-        static char default_dir[256];
-        snprintf(default_dir, sizeof(default_dir), "/tmp/hypryou-%s/sockets", user);
-
-        base_dir = default_dir;
-    }
+    const char *slash = strrchr(display, '/');
+    if (slash)
+        display = slash + 1;
 
     char socket_path[BUFFER_SIZE];
-    if (snprintf(socket_path, sizeof(socket_path), "%s/%s", base_dir, instance) >= (int)sizeof(socket_path))
+    if (snprintf(socket_path, sizeof(socket_path), "%s/plasmayou-%s/socket", runtime_dir, display) >= (int)sizeof(socket_path))
     {
         fprintf(stderr, "Socket path too long.\n");
         return 1;
@@ -51,6 +45,15 @@ int main(int argc, char *argv[])
     if (argc > 1 && strcmp(argv[1], "--") == 0)
     {
         arg_start = 2;
+    }
+
+    // the shell runs in another folder, so it needs the whole path
+    char wallpaper[PATH_MAX];
+    if (argc == arg_start + 2 && strcmp(argv[arg_start], "wallpaper") == 0)
+    {
+        char **path = &argv[arg_start + 1];
+        if (**path != '/' && strcmp(*path, "random") != 0 && realpath(*path, wallpaper))
+            *path = wallpaper;
     }
 
     for (int i = arg_start; i < argc; ++i)
@@ -89,8 +92,7 @@ int main(int argc, char *argv[])
 
     if (connect(sockfd, (struct sockaddr *)&addr, sizeof(struct sockaddr_un)) == -1)
     {
-        perror("connect");
-        fprintf(stderr, "Failed to connect to socket: %s\n", socket_path);
+        fprintf(stderr, "PlasmaYou isn't running here. (%s: %s)\n", socket_path, strerror(errno));
         close(sockfd);
         return 1;
     }
@@ -102,7 +104,13 @@ int main(int argc, char *argv[])
         return 1;
     }
 
+    // the first byte is how it went, the rest is text
+    char status = 1;
     ssize_t num_read;
+    if (read(sockfd, &status, 1) == -1)
+    {
+        perror("read");
+    }
     while ((num_read = read(sockfd, buffer, BUFFER_SIZE - 1)) > 0)
     {
         buffer[num_read] = '\0';
@@ -118,5 +126,5 @@ int main(int argc, char *argv[])
     }
 
     close(sockfd);
-    return 0;
+    return status;
 }

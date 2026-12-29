@@ -1,0 +1,35 @@
+#!/bin/sh
+# plasma, but with our configs in place of the normal ones
+if pgrep -x -u "$(id -u)" kwin_wayland > /dev/null; then
+    echo "you're already logged in, and two plasmas would fight over the configs" >&2
+    exit 1
+fi
+
+export PLASMAYOU_SESSION=1
+export PLASMA_DEFAULT_SHELL=io.github.speenotpee.plasmayou
+export XDG_CONFIG_DIRS="/usr/share/plasmayou/xdg:${XDG_CONFIG_DIRS:-/etc/xdg}"
+
+if ! /usr/lib/plasmayou/swap-configs in; then
+    /usr/lib/plasmayou/swap-configs out
+    exit 1
+fi
+# when sddm goes down it only tells this script, and that can't pass it on while it runs something. but sh takes the
+# terminal and ctrl+c from what's in the background, hence the 3 and the env
+exec 3<&0
+env --default-signal=INT,QUIT /usr/lib/plasma-dbus-run-session-if-needed /usr/bin/startplasma-wayland <&3 3<&- &
+plasma=$!
+trap 'kill $plasma' TERM
+while :; do
+    wait $plasma
+    status=$?
+    # the signal ends the wait too
+    [ $status -gt 128 ] && kill -0 $plasma 2>/dev/null || break
+done
+# kwin goes last, until then somebody could still save something. not forever, it could be another kwin
+for _ in $(seq 50); do
+    pgrep -x -u "$(id -u)" kwin_wayland > /dev/null || break
+    sleep 0.2
+done
+# after a crash or a hard shutdown it never gets here, env.sh catches up on it
+/usr/lib/plasmayou/swap-configs out
+exit $status

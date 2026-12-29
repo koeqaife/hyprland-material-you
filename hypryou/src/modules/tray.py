@@ -128,14 +128,15 @@ class TrayItem(gtk.Box):
         item = self._item
         image = self.image
         theme = item.icon_theme
-        if theme and theme.has_icon(item.icon_name):
+        if item.icon_name and theme.has_icon(item.icon_name):
             texture = theme.lookup_icon(
                 item.icon_name,
                 None,
                 64,
                 1,
                 gtk.TextDirection.RTL,
-                gtk.IconLookupFlags.FORCE_SYMBOLIC
+                gtk.IconLookupFlags.FORCE_SYMBOLIC if item.icon_theme_path
+                else gtk.IconLookupFlags(0)
             )
             image.set_paintable(texture)
         elif (pixbuf := item.get_pixbuf(64, 64)) is not None:

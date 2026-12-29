@@ -1,0 +1,7 @@
+[Desktop]
+Containment=org.kde.desktopcontainment
+ToolBox=
+RuntimePlatform=Desktop
+
+[Desktop][ContainmentActions]
+RightButton;NoModifier=org.kde.contextmenu

@@ -37,6 +37,7 @@ class LayerWindow(gtk.ApplicationWindow):
         keymode: layer_shell.KeyboardMode | None = None,
         hide_on_esc: bool = False,
         name: str | None = None,
+        kind: str = "dock",
         setup_popup: bool | None = None,
         **kwargs: t.Any
     ) -> None:
@@ -85,15 +86,14 @@ class LayerWindow(gtk.ApplicationWindow):
             )
             self.add_controller(self.key_controller)
 
-        if name:
-            layer_shell.set_namespace(self, f"hypryou-{name}")
-        else:
-            logger.warning(f"No name specified for window: {self}")
+        # KWin gets the type of the window from this. With a name of our own
+        # it would be a normal one, and Krohnkite and the effects touch those
+        layer_shell.set_namespace(self, kind)
 
         if setup_popup:
             if margins is None:
                 self.gaps_out_handler = Settings().watch(
-                    "hyprland.gaps_out", self.on_gaps_out,
+                    "windows.gaps_out", self.on_gaps_out,
                     True
                 )
             self.window_handler = state.opened_windows.watch(
@@ -134,6 +134,9 @@ class LayerWindow(gtk.ApplicationWindow):
         ...
 
     def hide(self) -> None:
+        # GTK only forgets a button that's gone with the next frame. There is
+        # none, so the next time it would send the keys there
+        self.set_focus(None)
         super().hide()
         self.on_hide()
 
@@ -219,7 +222,7 @@ class StackButton(gtk.Button):
 
 
 class Switch(gtk.Switch):
-    __gtype_name__ = "HyprYouSwitch"
+    __gtype_name__ = "PlasmaYouSwitch"
 
     def __init__(self, *args: t.Any, **kwargs: t.Any) -> None:
         # NOTE: I used weakref just to not create destroy() method

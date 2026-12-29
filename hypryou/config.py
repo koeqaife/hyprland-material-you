@@ -1,7 +1,11 @@
 import os
 from os.path import join as pjoin
+import filecmp
+import itertools
 import json
+import shutil
 import typing as t
+from utils.logger import logger
 from utils.service import Signals
 from utils.ref import Ref
 
@@ -12,27 +16,26 @@ HOME = os.environ["HOME"]
 CACHE_DIR = os.getenv("XDG_CACHE_HOME", f"{HOME}/.cache")
 CONFIG_DIR = os.getenv("XDG_CONFIG_HOME", f"{HOME}/.config")
 PICTURES_DIR = os.getenv("XDG_PICTURES_DIR", f"{HOME}/Pictures")
-APP_CACHE_DIR = pjoin(CACHE_DIR, "hypryou")
-ORIGINAL_DIR = "/usr/lib/hypryou"
-TEMP_DIR = f"/tmp/hypryou-{os.getenv("USER", "unknown")}"
-ASSETS_DIR = "/usr/share/hypryou"
+APP_CACHE_DIR = pjoin(CACHE_DIR, "plasmayou")
+ORIGINAL_DIR = "/usr/lib/plasmayou"
+# one per session, client.c builds the same path
+TEMP_DIR = pjoin(
+    os.getenv("XDG_RUNTIME_DIR", "/tmp"),
+    "plasmayou-" + os.path.basename(os.getenv("WAYLAND_DISPLAY", "none"))
+)
+ASSETS_DIR = "/usr/share/plasmayou"
 
 SETTINGS_VERSION = 1
 
 color_templates = pjoin(APP_CACHE_DIR, "colors")
 styles_output = pjoin(APP_CACHE_DIR, "style.css")
 scss_variables = pjoin(TEMP_DIR, "_variables.scss")
+# Colors, options and the wallpaper for the lock screen
+look_dir = pjoin(APP_CACHE_DIR, "greeter")
 main_scss = pjoin(ASSETS_DIR, "scss", "main.scss")
-config_dir = pjoin(CONFIG_DIR, "hypryou")
+config_dir = pjoin(CONFIG_DIR, "plasmayou")
 settings_path = pjoin(config_dir, "settings.json")
-socket_path = pjoin(
-    TEMP_DIR, "sockets",
-    os.environ["HYPRLAND_INSTANCE_SIGNATURE"]
-)
-state_dir = pjoin(
-    TEMP_DIR, "state",
-    os.environ["HYPRLAND_INSTANCE_SIGNATURE"]
-)
+socket_path = pjoin(TEMP_DIR, "socket")
 # NOTE: ~/wallpaper is for backward compatibility with v1
 # Someone asked me to add ~/Pictures/Wallpapers :P
 wallpaper_dirs = [
@@ -42,10 +45,10 @@ wallpaper_dirs = [
 ]
 
 info = {
-    "name": "HyprYou",
-    "author": "koeqaife",
-    "github": "https://github.com/koeqaife/hyprland-material-you",
-    "discord": "https://discord.gg/nCK3sh8mNU",
+    "name": "PlasmaYou",
+    "author": "koeqaife, ported to KDE by SpeeNotPee",
+    "github": "https://github.com/SpeeNotPee/PlasmaYou",
+    "upstream": "https://github.com/koeqaife/hyprland-material-you",
     "ko-fi": "https://ko-fi.com/koeqaife"
 }
 
@@ -54,9 +57,7 @@ default_settings: dict[str, t.Any] = {
     "show_network_speed": False,
     "always_show_battery": False,
     "corners": True,
-    "separated_workspaces": False,
-    "workspace_monitor_order": "",
-    "workspace_rules": [],
+    "separated_workspaces": True,
     "one_popup_at_time": True,
     "power_menu_cancel_button": True,
     "secure_cliphist": False,
@@ -67,9 +68,11 @@ default_settings: dict[str, t.Any] = {
 
     "appearance.color": "",
     "appearance.dark_mode": True,
+    # An image, or the project.json of a Wallpaper Engine wallpaper
     "appearance.wallpaper": f"{ASSETS_DIR}/default_wallpaper.jpg",
     "appearance.scheme": "tonal_spot",
 
+    "themes.kde": True,
     "themes.gtk3": True,
     "themes.gtk4": True,
     "themes.kitty": False,
@@ -77,72 +80,59 @@ default_settings: dict[str, t.Any] = {
     "themes.alacritty": False,
     "themes.telegram": False,
 
-    "icons.dark": "Tela-circle-nord-dark",
-    "icons.light": "Tela-circle-nord-light",
+    # Empty keeps the icons and the cursor picked in System Settings
+    "icons.dark": "",
+    "icons.light": "",
+    "cursor.name": "",
+    "cursor.size": 24,
 
     "blur.enabled": True,
-    "blur.xray": True,
-    "blur.size": 4,
-    "blur.passes": 3,
-    "blur.noise": 0.05,
-    "blur.contrast": 1,
-    "blur.vibrancy_darkness": 0.5,
-    "blur.vibrancy": 0.3,
+    "blur.strength": 8,
+    "blur.noise": 5,
+    "blur.saturation": 150,
 
     "shadow.enabled": True,
     "shadow.range": 10,
-    "shadow.render_power": 5,
     "shadow.color": "3f000000",
-    "shadow.offset_x": 0,
-    "shadow.offset_y": 2,
-    "shadow.scale": 1.0,
 
     "opacity": 1.0,
     "opacity.active": 1.0,
     "opacity.inactive": 1.0,
-    "opacity.fullscreen": 1.0,
 
-    "apps.enabled": True,
-    "apps.browser": "firefox",
-    "apps.editor": "code",
-    "apps.files": "nautilus",
-    "apps.terminal": "alacritty",
+    # Shell commands
+    "apps.browser": "gtk-launch $(xdg-settings get default-web-browser)",
+    "apps.editor": "kate",
+    "apps.files": "dolphin",
+    "apps.terminal": (
+        "$(kreadconfig6 --group General --key TerminalApplication"
+        " --default konsole)"
+    ),
 
-    "cursor.name": "Bibata-Modern-Ice",
-    "cursor.size": 24,
-
+    # Seconds, each one counts from the one before it
     "idle.ac.lock": 300,
     "idle.ac.dpms": 60,
     "idle.ac.sleep": 0,
     "idle.battery.lock": 60,
     "idle.battery.dpms": 60,
     "idle.battery.sleep": 60,
+    "lid_action": "dpms",
 
-    # Input
-    "input.enabled": True,
+    # Off: whatever System Settings has for normal Plasma
+    "input.enabled": False,
     "input.kb_model": "",
     "input.kb_layout": "us",
     "input.kb_variant": "",
     "input.kb_options": "",
     "input.change_layout": "",
-    "input.kb_rules": "",
     "input.numlock_by_default": False,
-    "input.resolve_binds_by_sym": False,
     "input.repeat_rate": 25,
     "input.repeat_delay": 600,
     "input.sensitivity": 0.0,
     "input.accel_profile": "",
-    "input.force_no_accel": False,
     "input.left_handed": False,
     "input.scroll_method": "",
     "input.natural_scroll": False,
-    "input.follow_mouse": 1,
-    "input.follow_mouse_threshold": 0.0,
-    "input.focus_on_close": 0,
-    "input.mouse_refocus": True,
-    "input.float_switch_override_focus": 1,
 
-    # Input touchpad
     "input.touchpad.enabled": False,
     "input.touchpad.disable_while_typing": True,
     "input.touchpad.natural_scroll": False,
@@ -152,35 +142,25 @@ default_settings: dict[str, t.Any] = {
     "input.touchpad.clickfinger_behavior": False,
     "input.touchpad.tap_to_click": True,
     "input.touchpad.tap_and_drag": True,
-    "input.touchpad.flip_x": False,
-    "input.touchpad.flip_y": False,
 
-    # Hyprland
-    "hyprland.gaps_in": 5,
-    "hyprland.gaps_out": 12,
-    "hyprland.border_size": 0,
-    "hyprland.layout": "dwindle",
-    "hyprland.decoration.rounding": 16,
-    "hyprland.decoration.rounding_power": 2.0,
+    "windows.tiling": True,
+    "windows.layout": "binaryTree",
+    "windows.gaps_in": 10,
+    "windows.gaps_out": 12,
+    "windows.border_size": 0,
+    "windows.rounding": 16,
+    "windows.squircle": False,
+    "windows.focus": "FocusFollowsMouse",
+    "windows.focus_under_mouse": False,
+    "windows.middle_click_paste": True,
+    "windows.snap.enabled": False,
+    "windows.snap.window_gap": 10,
+    "windows.snap.monitor_gap": 10,
 
-    # Hyprland misc
-    "hyprland.misc.vrr": 0,
-    "hyprland.misc.middle_click_paste": True,
+    "night_light.temperature": 3500,
+    "night_light.value": False,
+    "night_light.remember": True,
 
-    # Hyprland snap
-    "hyprland.snap.enabled": False,
-    "hyprland.snap.window_gap": 10,
-    "hyprland.snap.monitor_gap": 10,
-    "hyprland.snap.border_overlap": False,
-    "hyprland.snap.respect_gaps": False,
-
-    # Hyprsunset
-    "hyprsunset.temperature": 3500,
-    "hyprsunset.value": False,
-    "hyprsunset.remember": True,
-
-    "lid_action": "dpms",
-    "monitors": [],
     "keybinds_overrides": [],
     "disabled_keybinds": [],
     "custom_keybinds": [],
@@ -206,13 +186,29 @@ default_settings: dict[str, t.Any] = {
     "bar_media_style": 0
 }
 
+# What has to be in these lists
+ENTRIES: dict[str, t.Callable[[t.Any], bool]] = {
+    "disabled_keybinds": lambda entry: isinstance(entry, str),
+    "custom_keybinds": lambda entry: (
+        isinstance(entry, dict)
+        and all(isinstance(text, str) for text in entry.values())
+    ),
+    "keybinds_overrides": lambda entry: (
+        isinstance(entry, dict)
+        and isinstance(entry.get("id"), str)
+        and isinstance(entry.get("action", ""), str)
+        and isinstance(bind := entry.get("bind", []), list)
+        and all(isinstance(part, str) for part in bind)
+    )
+}
+
 
 def makedirs() -> None:
     os.makedirs(config_dir, exist_ok=True)
     os.makedirs(color_templates, exist_ok=True)
     os.makedirs(APP_CACHE_DIR, exist_ok=True)
+    os.makedirs(look_dir, exist_ok=True)
     os.makedirs(TEMP_DIR, exist_ok=True)
-    os.makedirs(state_dir, exist_ok=True)
     os.makedirs(wallpaper_dirs[0], exist_ok=True)
 
 
@@ -225,12 +221,44 @@ def get_version() -> str:
     return version
 
 
+def keep_copy(path: str) -> str:
+    """The older ones can have settings in them that aren't anywhere else"""
+    for number in itertools.count():
+        copy = f"{path}.broken{number or ""}"
+        if not os.path.exists(copy):
+            return shutil.copyfile(path, copy)
+        if filecmp.cmp(path, copy, shallow=False):
+            return copy
+    raise AssertionError
+
+
+def read_settings() -> dict[str, t.Any]:
+    """People edit this file, so what can't be right is left out. When it can't
+    be read at all that's a ValueError"""
+    with open(settings_path, 'r') as f:
+        values = json.load(f)
+    if not isinstance(values, dict):
+        raise ValueError("it has to start with a {")
+    for key in values.keys() & default_settings.keys():
+        value, default = values[key], default_settings[key]
+        if isinstance(default, float) and type(value) is int:
+            values[key] = float(value)
+        elif type(value) is not type(default):
+            logger.warning("Ignoring the setting %s: %r", key, value)
+            del values[key]
+        elif is_right := ENTRIES.get(key):
+            values[key] = [entry for entry in value if is_right(entry)]
+            if values[key] != value:
+                logger.warning("Ignoring some of %s: %r", key, value)
+    return values
+
+
 class Settings:
     __slots__ = (
         "_signals", "_initialized",
         "_values", "_allow_saving",
         "_file_dict", "_views",
-        "mutable"
+        "mutable", "broken"
     )
     _instance: t.Optional['Settings'] = None
 
@@ -248,7 +276,17 @@ class Settings:
             self._file_dict: dict[str, t.Any] = {}
             self._views: dict[str, SettingsView] = {}
             self.mutable = True
-            self.sync()
+            self.broken = False
+            try:
+                self.sync()
+            except ValueError as e:
+                self.broken = True
+                # The next change saves over it
+                logger.error(
+                    "Using the default settings, because settings.json is "
+                    "broken: %s. There's a copy in %s",
+                    e, keep_copy(settings_path)
+                )
             self._allow_saving = True
 
     def _ensure_ref(self, key: str) -> None:
@@ -274,11 +312,7 @@ class Settings:
         self._values[key] = ref
 
     def _update_values(self, new: dict[str, t.Any]) -> None:
-        version = new.pop("__version__", 0)
-
-        if version == 0:
-            # Resetting overrides due to new hyprland syntax
-            new.pop("keybinds_overrides", None)
+        new.pop("__version__", None)
 
         for key, value in new.items():
             if key not in default_settings.keys():
@@ -300,16 +334,23 @@ class Settings:
         new_dict = self.unpack()
         new_dict["__version__"] = SETTINGS_VERSION
         if new_dict != self._file_dict:
-            with open(settings_path, 'w') as f:
-                self._file_dict = new_dict
-                data = json.dumps(self._file_dict, indent=4)
-                f.write(data)
+            self._file_dict = new_dict
+            # Half a file would keep the shell from ever starting again. And
+            # it can be a link into somebody's dotfiles
+            path = os.path.realpath(settings_path)
+            with open(f"{path}.new", 'w') as f:
+                json.dump(self._file_dict, f, indent=4)
+            os.replace(f"{path}.new", path)
 
     def sync(self) -> None:
+        old = {key: self.get(key) for key in default_settings}
         try:
-            with open(settings_path, 'r') as f:
-                self._file_dict = dict(json.load(f))
-                self._update_values(self._file_dict)
+            self._file_dict = read_settings()
+            self._update_values(self._file_dict)
+            # Without a ref nothing else tells that these changed
+            for key in default_settings.keys() - self._values.keys():
+                if (value := self.get(key)) != old[key]:
+                    self.notify_changed(key, value)
         except FileNotFoundError:
             if os.path.exists(os.path.dirname(settings_path)):
                 with open(settings_path, 'w') as f:

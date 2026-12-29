@@ -1,11 +1,11 @@
 from repository import gtk
 from config import info, get_version
-import src.services.hyprland as hyprland
 import os
 import platform
+import subprocess
 from utils.system import STATIC_SYSTEM_INFO as STATIC
 from utils.system import get_swap_total
-import webbrowser
+from src.services.apps import open_uri
 
 from src.modules.settings.base import Row
 
@@ -14,6 +14,11 @@ HOSTNAME = os.environ.get("HOSTNAME") or os.uname().nodename
 SHELL = os.environ.get("SHELL", "Unknown")
 GTK_VERSION = f"{gtk.MAJOR_VERSION}.{gtk.MINOR_VERSION}.{gtk.MICRO_VERSION}"
 ICON_SIZE = 18
+
+
+def get_kwin_version() -> str:
+    output = subprocess.check_output(["kwin_wayland", "--version"], text=True)
+    return output.split()[-1]
 
 
 class InfoRow(gtk.Box):
@@ -113,9 +118,6 @@ class InfoPage(gtk.ScrolledWindow):
         self.github_button = LinkButton(
             "github-symbolic", "Github"
         )
-        self.discord_button = LinkButton(
-            "discord-symbolic", "Discord"
-        )
         self.kofi_button = LinkButton(
             "kofi-symbolic", "Ko-Fi"
         )
@@ -125,14 +127,13 @@ class InfoPage(gtk.ScrolledWindow):
             valign=gtk.Align.START
         )
         self.links_box.append(self.github_button)
-        self.links_box.append(self.discord_button)
         self.links_box.append(self.kofi_button)
 
         self.box_children = (
             InfoRow(),
             self.links_box,
             gtk.Separator(),
-            Row("WM", f"Hyprland {hyprland.client.version}"),
+            Row("WM", f"KWin {get_kwin_version()}"),
             Row("CPU", str(STATIC["cpu"])),
             Row("Memory", f"{STATIC["total_ram"]} MB"),
             Row("Swap", f"{total_swap} MB"),
@@ -149,13 +150,10 @@ class InfoPage(gtk.ScrolledWindow):
 
         self.button_handlers = {
             self.github_button: self.github_button.connect(
-                "clicked", lambda *_: webbrowser.open(info["github"])
-            ),
-            self.discord_button: self.discord_button.connect(
-                "clicked", lambda *_: webbrowser.open(info["discord"])
+                "clicked", lambda *_: open_uri(info["github"])
             ),
             self.kofi_button: self.kofi_button.connect(
-                "clicked", lambda *_: webbrowser.open(info["ko-fi"])
+                "clicked", lambda *_: open_uri(info["ko-fi"])
             )
         }
 

@@ -11,6 +11,7 @@ window.bar {
 
     &.transparent {
         background-color: transparent;
+        backdrop-filter: none;
     }
 
     &.floating {

@@ -1,5 +1,0 @@
-[terminal]
-vt = 1
-
-[default_session]
-command = "start-hyprland -- --config /usr/share/hypryou/greeter/hyprland.lua"

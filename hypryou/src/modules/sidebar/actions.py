@@ -1,22 +1,31 @@
-from repository import gtk, glib
+import asyncio
+from repository import gio, gtk, glib
 from utils.ref import Ref
 import typing as t
+from src.services.dbus import call
+from src.services.kwin import KWIN
 from src.services.state import close_window, open_window, open_settings
 from src import widget
 
 
-def open_hyprpicker(*_: t.Any) -> None:
-    import subprocess
-
-    def start() -> None:
-        subprocess.Popen(
-            ["hyprpicker", "-a"],
-            stderr=subprocess.DEVNULL,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL
+async def pick_color() -> None:
+    try:
+        # It answers after the click, and people take their time
+        color, = await call(
+            KWIN, "/ColorPicker", "org.kde.kwin.ColorPicker", "pick",
+            timeout=glib.MAXINT
         )
+    except glib.Error:
+        # Escape
+        return
+    gio.Subprocess.new(
+        ["wl-copy", f"#{color & 0xffffff:06x}"], gio.SubprocessFlags.NONE
+    )
+
+
+def open_color_picker(*_: t.Any) -> None:
     close_window("sidebar")
-    glib.timeout_add(500, start)
+    asyncio.create_task(pick_color())
 
 
 def open_power_menu(*_: t.Any) -> None:
@@ -59,7 +68,7 @@ class Actions(gtk.Box):
             hexpand=True
         )
         self.color_picker = ActionButton(
-            "colorize", open_hyprpicker
+            "colorize", open_color_picker
         )
         self.power = ActionButton(
             "power_settings_new", open_power_menu

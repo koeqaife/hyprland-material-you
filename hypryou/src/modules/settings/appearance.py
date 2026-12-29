@@ -1,3 +1,4 @@
+import re
 from src.modules.settings.base import SettingsBoolRow, SettingsTextRow
 from src.modules.settings.base import SettingsDropdownRow, DropdownItem
 from src.modules.settings.base import Category
@@ -27,10 +28,13 @@ class AppearancePage(gtk.ScrolledWindow):
             ),
             SettingsTextRow(
                 "Color",
-                "Use different color for UI instead of wallpapers' one",
+                "Hex, like 336699. Used for UI instead of wallpapers' one",
                 "appearance.color",
                 "tag",
-                max_length=6
+                max_length=7,
+                test_text=lambda v: bool(
+                    re.fullmatch("(#?[0-9a-fA-F]{6})?", v)
+                )
             ),
             SettingsDropdownRow(
                 "Color scheme",
@@ -83,20 +87,8 @@ class AppearancePage(gtk.ScrolledWindow):
             Category("Behavior"),
             SettingsBoolRow(
                 "Per-monitor workspaces",
-                "Each monitor keeps its own block (1-10, 11-20, ...)",
+                "Each monitor switches on its own, not all of them at once",
                 "separated_workspaces"
-            ),
-            SettingsDropdownRow(
-                "First workspaces",
-                "Which monitor gets 1-10, find exceptions in Hyprland",
-                "workspace_monitor_order",
-                items=[
-                    DropdownItem("", "Hyprland order"),
-                    DropdownItem("position", "Left to right"),
-                    DropdownItem("internal", "Built-in first"),
-                    DropdownItem("external", "External first"),
-                ],
-                depends_on={"separated_workspaces"}
             ),
             SettingsBoolRow(
                 "Cancel button in power menu",
@@ -124,8 +116,8 @@ class AppearancePage(gtk.ScrolledWindow):
                 "show_network_speed"
             ),
             SettingsBoolRow(
-                "Old Fullscreen Behavior",
-                "If enabled, fullscreen behavior from <2.1.0 will be used",
+                "Bar under fullscreen windows",
+                "They cover the bar, instead of the bar hiding",
                 "old_fullscreen_behavior"
             ),
             SettingsDropdownRow(
@@ -151,12 +143,12 @@ class AppearancePage(gtk.ScrolledWindow):
             Category("Icons"),
             SettingsTextRow(
                 "Light Icons",
-                "Gtk icons that will be used on light theme",
+                "Icon theme for light mode, empty for the one KDE has",
                 "icons.light"
             ),
             SettingsTextRow(
                 "Dark Icons",
-                "Gtk icons that will be used on dark theme",
+                "Icon theme for dark mode, empty for the one KDE has",
                 "icons.dark"
             )
         )

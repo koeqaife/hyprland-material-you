@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=PlasmaYou
+Comment=Material You desktop on KDE Plasma
+Exec=/usr/bin/plasmayou-session
+TryExec=/usr/bin/plasmayou-session
+Type=Application
+DesktopNames=KDE

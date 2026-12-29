@@ -1,0 +1,9 @@
+[Unit]
+Description=Where PlasmaYou sends its look for the login screen
+
+[Socket]
+ListenStream=/run/plasmayou-login
+Accept=yes
+
+[Install]
+WantedBy=sockets.target

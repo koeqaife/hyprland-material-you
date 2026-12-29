@@ -5,10 +5,13 @@
 
 window.keybinds {
     @include nLayerBackground($background, 1);
-    min-width: 60rem;
     border-radius: $hyprlandRounding;
     border: 0.0625rem solid $layerBorderColor;
     padding: 0.5rem;
+
+    .keybinds-box {
+        min-width: 60rem;
+    }
 
     .category-box {
         @include nLayerBackground($surfaceContainer, 2);

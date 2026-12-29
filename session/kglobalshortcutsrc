@@ -1,0 +1,26 @@
+[kwin]
+KrohnkiteFocusNext=none,none,Krohnkite: Focus Next
+KrohnkiteFocusPrev=none,none,Krohnkite: Focus Previous
+KrohnkiteFocusLeft=none,none,Krohnkite: Focus Left
+KrohnkiteFocusRight=none,none,Krohnkite: Focus Right
+KrohnkiteFocusDown=none,none,Krohnkite: Focus Down
+KrohnkiteFocusUp=none,none,Krohnkite: Focus Up
+KrohnkiteShiftDown=none,none,Krohnkite: Move Down/Next
+KrohnkiteShiftUp=none,none,Krohnkite: Move Up/Prev
+KrohnkiteShiftLeft=none,none,Krohnkite: Move Left
+KrohnkiteShiftRight=none,none,Krohnkite: Move Right
+KrohnkiteGrowHeight=none,none,Krohnkite: Grow Height
+KrohnkiteShrinkHeight=none,none,Krohnkite: Shrink Height
+KrohnkiteShrinkWidth=none,none,Krohnkite: Shrink Width
+KrohnkitegrowWidth=none,none,Krohnkite: Grow Width
+KrohnkiteIncrease=none,none,Krohnkite: Increase
+KrohnkiteDecrease=none,none,Krohnkite: Decrease
+KrohnkiteToggleFloat=none,none,Krohnkite: Toggle Float
+KrohnkiteFloatAll=none,none,Krohnkite: Toggle Float All
+KrohnkiteNextLayout=none,none,Krohnkite: Next Layout
+KrohnkitePreviousLayout=none,none,Krohnkite: Previous Layout
+KrohnkiteRotate=none,none,Krohnkite: Rotate
+KrohnkiteRotatePart=none,none,Krohnkite: Rotate Part
+KrohnkiteSetMaster=none,none,Krohnkite: Set master
+KrohnkiteTileLayout=none,none,Krohnkite: Select Layout - Tile
+KrohnkiteMonocleLayout=none,none,Krohnkite: Select Layout - Monocle

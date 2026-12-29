@@ -22,6 +22,13 @@ int_kwargs: t.Any = {
     "test_text": lambda v: str(v).isdecimal()
 }
 
+
+def int_between(low: int, high: int) -> t.Any:
+    return int_kwargs | {
+        "test_text": lambda v: v.isdecimal() and low <= int(v) <= high
+    }
+
+
 float_kwargs: t.Any = {
     "transform_fn": lambda v: str(v),
     "transform2_fn": lambda v: float(v),

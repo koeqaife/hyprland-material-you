@@ -1,24 +1,21 @@
 from repository import gtk
 from config import info
+from src.services.apps import open_uri
 
 from src.modules.settings.base import SettingsBoolRow
 from src.modules.settings.base import Row
 from src.modules.settings.base import Category
-
-
-def open_link(url: str) -> None:
-    import webbrowser
-    webbrowser.open(url)
+from src.modules.settings.base import Hint
 
 
 class WikiButton(gtk.Button):
     def __init__(self, url: str) -> None:
         super().__init__(
             css_classes=("outlined", "wiki-button"),
-            label="Wiki",
+            label="Guide",
             valign=gtk.Align.CENTER
         )
-        self.connect("clicked", lambda *_: open_link(url))
+        self.connect("clicked", lambda *_: open_uri(url))
 
 
 class ConfigsPage(gtk.ScrolledWindow):
@@ -34,6 +31,7 @@ class ConfigsPage(gtk.ScrolledWindow):
             child=self.box,
             hscrollbar_policy=gtk.PolicyType.NEVER
         )
+        docs = f"{info["github"]}/blob/HEAD/docs/themes.md"
         self.children_with_wiki = (
             (
                 SettingsBoolRow(
@@ -41,49 +39,37 @@ class ConfigsPage(gtk.ScrolledWindow):
                     "Generate theme for Telegram",
                     "themes.telegram"
                 ),
-                f"{info["github"]}/wiki/More-themes#telegram-theme"
+                f"{docs}#telegram"
             ),
             (
                 Row(
                     "Discord",
                     "Theme for Discord",
                 ),
-                f"{info["github"]}/wiki/More-themes#discord-theme"
+                f"{docs}#discord"
             ),
             (
                 Row(
                     "Custom Templates",
                     "Make your own theme templates!",
                 ),
-                f"{info["github"]}/wiki/Color-Templates"
+                f"{docs}#templates"
             ),
             (
                 Row(
                     "Custom Color Schemes",
                     "Use your own beautiful color schemes",
                 ),
-                f"{info["github"]}/wiki/Custom-Color-Palettes"
+                f"{docs}#colors"
             )
         )
         self.box_children = (
-            Category("Hyprland"),
-            SettingsBoolRow(
-                "Apps environment",
-                "Default apps environment vars (TERMINAL, BROWSER, etc.)",
-                "apps.enabled"
-            ),
-            SettingsBoolRow(
-                "Input settings",
-                "If disabled, input settings wouldn't apply (advanced)",
-                "input.enabled"
-            ),
-            SettingsBoolRow(
-                "Input touchpad settings",
-                "If disabled, input touchpad settings wouldn't apply",
-                "input.touchpad.enabled"
-            ),
-
             Category("Themes"),
+            SettingsBoolRow(
+                "KDE",
+                "Color scheme for KDE and Qt apps",
+                "themes.kde"
+            ),
             SettingsBoolRow(
                 "GTK4",
                 "Theme for GTK4",
@@ -96,18 +82,22 @@ class ConfigsPage(gtk.ScrolledWindow):
             ),
             SettingsBoolRow(
                 "Alacritty",
-                "Theme for Alacritty",
+                "Replaces ~/.config/alacritty/alacritty.toml",
                 "themes.alacritty"
             ),
             SettingsBoolRow(
                 "Kitty",
-                "Theme for Kitty",
+                "Replaces ~/.config/kitty/kitty.conf",
                 "themes.kitty"
             ),
             SettingsBoolRow(
                 "Wezterm",
-                "Theme for Wezterm",
+                "Replaces ~/.config/wezterm/wezterm.lua",
                 "themes.wezterm"
+            ),
+            Hint(
+                "The terminals use this whole config then, in normal Plasma "
+                "too. Your own one comes back when you turn it off"
             ),
             self.children_with_wiki[0][0],
             self.children_with_wiki[1][0],

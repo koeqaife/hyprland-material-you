@@ -3,8 +3,7 @@ from utils.ref import Ref
 import src.widget as widget
 from repository import gtk, gdk, glib, layer_shell, pango
 from src.services.backlight import (
-    get_backlight_manager, BacklightDevice,
-    BacklightDeviceView
+    BacklightDevice, BacklightDeviceView, devices
 )
 from src.services.audio import volume, volume_icon, speaker_name
 from src.services.audio import mic_volume, mic_icon, mic_name
@@ -181,6 +180,10 @@ class Popup(gtk.Revealer):
         if self.timer_handler != -1:
             glib.source_remove(self.timer_handler)
             self.timer_handler = -1
+        if self.revealed:
+            # Nobody else would count it down, and the window stays then
+            self.revealed = False
+            window_counter.value[self.num] -= 1
         self.icon.destroy()
 
 
@@ -203,9 +206,6 @@ class BrightnessPopup(Popup):
         super().destroy()
 
     def update_scale_value(self, brightness: int, reveal: bool = True) -> None:
-        self.event_counter += 1
-        if self.event_counter < 3:
-            return
         if reveal and not opened_windows.is_visible("brightness"):
             value = ceil(brightness / self.device.max_brightness * self.max)
             self.scale.handler_block(self.scale_handler)
@@ -315,16 +315,16 @@ class PopupsWindow(widget.LayerWindow):
             name="popups",
             css_classes=("popups",),
             layer=layer_shell.Layer.OVERLAY,
+            kind="on-screen-display",
             visible=False
         )
         self.child = gtk.Box(
             orientation=gtk.Orientation.VERTICAL
         )
 
-        self.manager = get_backlight_manager()
-        if self.manager.devices:
-            self.brightness = BrightnessPopup(self.manager.devices[0], num)
-            self.child.append(self.brightness)
+        self.brightness: BrightnessPopup | None = None
+        self.devices_handler = devices.watch(self.update_brightness)
+        self.update_brightness()
 
         self.volume = VolumePopup(
             num, volume_icon, volume, speaker_name,
@@ -365,7 +365,7 @@ class PopupsWindow(widget.LayerWindow):
 
         self.last_recorders_len = 0
         self.gaps_out_handler = Settings().watch(
-            "hyprland.gaps_out", self.on_gaps_out,
+            "windows.gaps_out", self.on_gaps_out,
             True
         )
         self.recorders_handler = recorders.watch(
@@ -374,6 +374,15 @@ class PopupsWindow(widget.LayerWindow):
         self.last_upower_message = 0
         self.upower_handler = get_upower().watch("changed", self.on_upower)
         self.on_upower()
+
+    def update_brightness(self, *args: t.Any) -> None:
+        if self.brightness:
+            self.child.remove(self.brightness)
+            self.brightness.destroy()
+            self.brightness = None
+        if devices.value:
+            self.brightness = BrightnessPopup(devices.value[0], self.num)
+            self.child.prepend(self.brightness)
 
     def on_upower(self, *args: t.Any) -> None:
         upower = get_upower()
@@ -395,8 +404,7 @@ class PopupsWindow(widget.LayerWindow):
         self.last_recorders_len = len(recorders.value)
 
     def show(self) -> None:
-        # Mapping a non-lock surface while the session is locked blocks
-        # the main loop until the watchdog kills the app (Hyprland stubs it).
+        # Nobody can see it behind the lock screen
         if is_locked.value:
             return
         self.timeout = None
@@ -424,7 +432,9 @@ class PopupsWindow(widget.LayerWindow):
             self.timeout = glib.timeout_add(250, self.hide)
 
     def destroy(self) -> None:
-        if getattr(self, "brightness"):
+        window_counter.unwatch(self.handler)
+        devices.unwatch(self.devices_handler)
+        if self.brightness:
             self.brightness.destroy()
         self.volume.destroy()
         self.mic_volume.destroy()
@@ -433,7 +443,6 @@ class PopupsWindow(widget.LayerWindow):
         recorders.unwatch(self.recorders_handler)
         get_upower().unwatch(self.upower_handler)
         is_locked.unwatch(self.lock_handler)
-        window_counter.unwatch(self.handler)
         if window_counter.value.get(self.num):
             del window_counter.value[self.num]
         super().destroy()

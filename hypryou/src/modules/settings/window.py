@@ -4,9 +4,10 @@ from utils.styles import toggle_css_class
 from utils.logger import logger
 import weakref
 from src.services.state import settings_page
-import src.services.hyprland as hyprland
-import asyncio
+from src.services.kwin import bring_window
 import typing as t
+
+TITLE = "PlasmaYou Settings"
 
 
 class Page(t.NamedTuple):
@@ -51,7 +52,7 @@ def get_pages() -> dict[str, Page]:
     from src.modules.settings.monitors import MonitorsPage
     from src.modules.settings.info import InfoPage
     from src.modules.settings.keybinds import KeybindsPage
-    from src.modules.settings.hyprland import HyprlandPage
+    from src.modules.settings.windows import WindowsPage
     from src.modules.settings.configs import ConfigsPage
     from src.modules.settings.lockscreen import LockscreenPage
     from src.modules.settings.effects import EffectsPage
@@ -111,11 +112,11 @@ def get_pages() -> dict[str, Page]:
             icon_fill=True,
             widget=ConfigsPage
         ),
-        "hyprland": Page(
-            title="Hyprland",
+        "windows": Page(
+            title="Windows",
             icon="tune",
             icon_fill=False,
-            widget=HyprlandPage
+            widget=WindowsPage
         ),
         "keybinds": Page(
             title="Keybinds",
@@ -160,7 +161,7 @@ sidebar = (
     "lockscreen",
     "separator",
     "configs",
-    "hyprland",
+    "windows",
     "keybinds",
     "separator",
     "info"
@@ -326,8 +327,8 @@ class SettingsBox(gtk.Box):
         settings_page.value = name
 
     def change_page(self, name: str) -> None:
-        if name == "default":
-            return
+        if name not in self.pages_widgets:
+            return  # "default", or a typo
         last_page = self.cur_page
         if last_page:
             toggle_css_class(self.buttons[last_page], "active", False)
@@ -373,10 +374,10 @@ class SettingsWindow(gtk.ApplicationWindow):
     ) -> None:
         super().__init__(
             application=app,
-            title="HyprYou Settings",
+            title=TITLE,
             css_classes=("settings",),
-            default_height=1,
-            default_width=1,
+            default_height=700,
+            default_width=1000,
             decorated=False
         )
         self._destroyed = False
@@ -436,14 +437,7 @@ class SettingsWatcher:
         self.open_handler = settings_page.watch_signal("open", self.on_open)
 
     def on_open(self) -> None:
-        ws = hyprland.active_workspace.value
-        asyncio.create_task(
-            hyprland.client.dispatch(
-                "window.move({ " +
-                f"workspace = {ws}, " +
-                "window = \"title:HyprYou Settings\" })"
-            )
-        )
+        bring_window(TITLE)
 
     def on_changed(self, value: str | None) -> None:
         if value is None and self.window is not None:

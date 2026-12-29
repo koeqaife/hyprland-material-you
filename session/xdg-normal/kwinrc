@@ -1,0 +1,3 @@
+# for normal plasma. the rounded corners turn themselves on for everyone who has them installed
+[Plugins]
+kwin4_effect_shapecornersEnabled=false

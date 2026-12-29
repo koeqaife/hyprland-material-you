@@ -1,0 +1,14 @@
+[Unit]
+Description=Clipboard history for PlasmaYou (%i)
+PartOf=graphical-session.target
+After=plasma-kwin_wayland.service
+ConditionEnvironment=PLASMAYOU_SESSION=1
+
+[Service]
+# without a type it would keep what the lock screen puts there too
+ExecStart=/usr/bin/wl-paste --type %i --watch cliphist store
+Restart=on-failure
+Slice=session.slice
+
+[Install]
+WantedBy=plasma-workspace.target

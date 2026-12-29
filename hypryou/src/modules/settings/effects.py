@@ -1,6 +1,7 @@
+import re
 from src.modules.settings.base import SettingsBoolRow, SettingsTextRow
 from src.modules.settings.base import Category
-from src.modules.settings.base import int_kwargs, float_kwargs
+from src.modules.settings.base import int_kwargs, int_between
 from repository import gtk
 
 
@@ -34,62 +35,33 @@ class EffectsPage(gtk.ScrolledWindow):
             Category("Blur"),
             SettingsBoolRow(
                 "Enabled",
-                "Adds blur to windows and to UI",
+                "Behind PlasmaYou, and behind apps that ask for it",
                 "blur.enabled"
             ),
-            SettingsBoolRow(
-                "XRay",
-                "Adds xray effect to blur",
-                "blur.xray",
-                depends_on={"blur.enabled"}
-            ),
             SettingsTextRow(
-                "Size",
-                "Blur size (distance)",
-                "blur.size",
+                "Strength",
+                "From 1 to 15",
+                "blur.strength",
                 depends_on={"blur.enabled"},
                 max_width_chars=3,
-                **int_kwargs
-            ),
-            SettingsTextRow(
-                "Passes",
-                "The amount of passes to perform",
-                "blur.passes",
-                depends_on={"blur.enabled"},
-                max_width_chars=3,
-                **int_kwargs
+                **int_between(1, 15)
             ),
             SettingsTextRow(
                 "Noise",
-                "The amount of passes to perform",
+                "Grain on top of the blur, from 0 to 14",
                 "blur.noise",
                 depends_on={"blur.enabled"},
-                max_width_chars=4,
-                **float_kwargs
+                max_width_chars=3,
+                **int_between(0, 14)
             ),
             SettingsTextRow(
-                "Contrast",
-                "Contrast modulation for blur",
-                "blur.contrast",
+                "Saturation",
+                "How colorful the blur is, 100 leaves the colors alone",
+                "blur.saturation",
+                right_icon="percent",
                 depends_on={"blur.enabled"},
                 max_width_chars=3,
-                **float_kwargs
-            ),
-            SettingsTextRow(
-                "Vibrancy",
-                "Increase saturation of blurred colors.",
-                "blur.vibrancy",
-                depends_on={"blur.enabled"},
-                max_width_chars=3,
-                **float_kwargs
-            ),
-            SettingsTextRow(
-                "Vibrancy darkness",
-                "How strong the effect of 'Vibrancy' is on dark areas",
-                "blur.vibrancy_darkness",
-                depends_on={"blur.enabled"},
-                max_width_chars=3,
-                **float_kwargs
+                **int_kwargs
             ),
 
             Category("Opacity"),
@@ -117,29 +89,19 @@ class EffectsPage(gtk.ScrolledWindow):
                 max_length=3,
                 **percent_kwargs
             ),
-            SettingsTextRow(
-                "Fullscreen windows",
-                "Opacity of fullscreen windows",
-                "opacity.fullscreen",
-                right_icon="percent",
-                max_length=3,
-                **percent_kwargs
-            ),
 
             Category("Rounded corners"),
             SettingsTextRow(
                 "Rounding",
                 "Rounded corners' radius (in layout px)",
-                "hyprland.decoration.rounding",
+                "windows.rounding",
                 max_width_chars=3,
                 **int_kwargs
             ),
-            SettingsTextRow(
-                "Rounding Power",
-                "Adjusts the curve used for rounding corners",
-                "hyprland.decoration.rounding_power",
-                max_width_chars=3,
-                **float_kwargs
+            SettingsBoolRow(
+                "Squircle",
+                "Softer curve, like on phones",
+                "windows.squircle"
             ),
 
             Category("Shadow"),
@@ -157,43 +119,14 @@ class EffectsPage(gtk.ScrolledWindow):
                 **int_kwargs
             ),
             SettingsTextRow(
-                "Render power",
-                "In what power to render the falloff",
-                "shadow.render_power",
-                depends_on={"shadow.enabled"},
-                max_width_chars=3,
-                **int_kwargs
-            ),
-            SettingsTextRow(
                 "Color",
-                "Shadow's color (hex without #)",
+                "Shadow's color (aarrggbb in hex)",
                 "shadow.color",
                 depends_on={"shadow.enabled"},
-                max_width_chars=8
-            ),
-            SettingsTextRow(
-                "Offset X",
-                "Shadow's rendering offset on X axis",
-                "shadow.offset_x",
-                depends_on={"shadow.enabled"},
-                max_width_chars=3,
-                **float_kwargs
-            ),
-            SettingsTextRow(
-                "Offset Y",
-                "Shadow's rendering offset on Y axis",
-                "shadow.offset_y",
-                depends_on={"shadow.enabled"},
-                max_width_chars=3,
-                **float_kwargs
-            ),
-            SettingsTextRow(
-                "Scale",
-                "Shadow's scale",
-                "shadow.scale",
-                depends_on={"shadow.enabled"},
-                max_width_chars=3,
-                **float_kwargs
+                max_width_chars=9,
+                test_text=lambda v: bool(
+                    re.fullmatch("#?([0-9a-fA-F]{2})?[0-9a-fA-F]{6}", v)
+                )
             ),
         )
         for child in self.children:

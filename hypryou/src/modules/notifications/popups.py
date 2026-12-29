@@ -118,14 +118,15 @@ class Notifications(widget.LayerWindow):
             },
             css_classes=("notifications", "transparent"),
             name=f"notifications{monitor_id}",
-            layer=layer_shell.Layer.OVERLAY
+            layer=layer_shell.Layer.OVERLAY,
+            kind="notification"
         )
 
         self.popups = NotificationPopups(self)
         self.set_child(self.popups)
 
         self.gaps_out_handler = Settings().watch(
-            "hyprland.gaps_out", self.on_gaps_out,
+            "windows.gaps_out", self.on_gaps_out,
             True
         )
 

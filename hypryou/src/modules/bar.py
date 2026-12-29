@@ -4,9 +4,7 @@ from utils.ref import Ref
 from utils.styles import toggle_css_class
 from utils.format import escape_markup
 from utils.logger import logger
-from utils.system import parse_xkb_layouts
-from utils import format, downloader
-import asyncio
+from utils import downloader
 from time import perf_counter
 from config import Settings
 import weakref
@@ -14,13 +12,12 @@ import cairo
 from src.services.network import get_network
 from src.services.state import toggle_window, open_settings, _opened_windows
 from src.services.upower import get_upower, BatteryLevel, BatteryState
-from src.services.backlight import get_backlight_manager, BacklightDeviceView
+from src.services.backlight import BacklightDeviceView, devices
 from src.services.clock import date, full_date, time
 from src.services.apps import launch_detached
-from src.services import hyprland
-from src.services.hyprland import active_workspace, workspace_ids
-from src.services.hyprland import monitor_ids
-from src.services.hyprland import active_layout, show_layout
+from src.services import kwin
+from src.services.kwin import active_workspaces, used_workspaces
+from src.services.kwin import active_layout, layout_tag, show_layout
 from src.services.mpris import MprisPlayer, current_player
 from src.services import audio
 from src import widget
@@ -40,7 +37,7 @@ def is_bar_transparent(monitor: gdk.Monitor) -> bool:
     mode = Settings().get("bar_background")
     if mode == "auto":
         return (
-            monitor.get_connector() not in hyprland.occupied_monitors.value
+            monitor.get_connector() not in kwin.occupied_monitors.value
         )
     return bool(mode == "transparent")
 
@@ -82,9 +79,9 @@ class FitLayout(gtk.CenterLayout):
 
 
 class WorkspaceButton(gtk.Button):
-    __gtype_name__ = "HyprlandWorkspaceButton"
+    __gtype_name__ = "WorkspaceButton"
 
-    def __init__(self, id: int) -> None:
+    def __init__(self, id: int, monitor: gdk.Monitor) -> None:
         super().__init__(
             css_classes=("workspace",),
             valign=gtk.Align.CENTER,
@@ -93,22 +90,19 @@ class WorkspaceButton(gtk.Button):
         )
 
         self.id = id
+        self.monitor = monitor
 
         self.connected = self.connect("clicked", self.on_clicked)
 
     def on_clicked(self, *args: t.Any) -> None:
-        asyncio.create_task(
-            hyprland.client.dispatch(
-                f"focus({{ workspace = {self.id} }})"
-            )
-        )
+        kwin.switch_workspace(self.id, self.monitor.get_connector())
 
     def destroy(self) -> None:
         self.disconnect(self.connected)
 
 
 class Workspaces(gtk.Box):
-    __gtype_name__ = "HyprlandWorkspaces"
+    __gtype_name__ = "Workspaces"
 
     def __init__(
         self,
@@ -117,7 +111,6 @@ class Workspaces(gtk.Box):
     ) -> None:
         self.settings = Settings()
         self.monitor = monitor
-        self.monitor_id = monitor_id
         super().__init__(
             css_classes=("workspaces",),
             valign=gtk.Align.CENTER
@@ -125,26 +118,26 @@ class Workspaces(gtk.Box):
 
         self._old_active = 0
 
-        self.buttons: dict[int, WorkspaceButton] = {}
         self.hide_empty = self.settings.get("hide_empty_workspaces")
-
-        self.update_buttons()
-
-        self.ref_handlers: dict[Ref[t.Any], int] = {
-            active_workspace: active_workspace.watch(self.update_active),
-            workspace_ids: workspace_ids.watch(self.update_empty),
-            monitor_ids: monitor_ids.watch(self.update_buttons)
+        self.buttons = {
+            id: WorkspaceButton(id, self.monitor)
+            for id in range(1, 11)
         }
-        self.settings_handlers = (
-            self.settings.watch(
-                "separated_workspaces", self.update_buttons, False
-            ),
-            self.settings.watch(
-                "workspace_monitor_order", self.update_buttons, False
-            ),
-            self.settings.watch(
-                "hide_empty_workspaces", self.on_hide_empty, False
-            ),
+        for button in self.buttons.values():
+            self.append(button)
+
+        self.update_all()
+
+        # One that was just plugged in gets its name a bit later
+        self.monitor_handler = monitor.connect(
+            "notify::connector", self.update_all
+        )
+        self.ref_handlers: dict[Ref[t.Any], int] = {
+            active_workspaces: active_workspaces.watch(self.update_active),
+            used_workspaces: used_workspaces.watch(self.update_empty)
+        }
+        self.settings_handler = self.settings.watch(
+            "hide_empty_workspaces", self.on_hide_empty, False
         )
 
         self._last_scroll = 0.0
@@ -156,40 +149,16 @@ class Workspaces(gtk.Box):
         )
         self.add_controller(self._scroll)
 
+    def update_all(self, *args: t.Any) -> None:
+        self.update_active(active_workspaces.value)
+        self.update_empty(used_workspaces.value)
+
     def on_hide_empty(self, new_value: bool) -> None:
         self.hide_empty = new_value
-        self.update_empty(workspace_ids.value)
-
-    def update_buttons(self, *args: t.Any) -> None:
-        if self.buttons:
-            for button in self.buttons.values():
-                button.destroy()
-                self.remove(button)
-            self.buttons.clear()
-        if self._old_active:
-            self._old_active = 0
-        monitor_id = hyprland.get_workspace_slot(
-            self.monitor.get_connector(),
-            self.monitor_id
-        )
-        monitor_multiplier = (
-            monitor_id + 1
-            if self.settings.get("separated_workspaces")
-            else 1
-        )
-
-        for workspace in (
-            range(10 * (monitor_multiplier - 1), 10 * monitor_multiplier)
-        ):
-            self.buttons[workspace + 1] = WorkspaceButton(workspace + 1)
-
-        for button in self.buttons.values():
-            self.append(button)
-
-        self.update_active(active_workspace.value)
-        self.update_empty(workspace_ids.value)
+        self.update_empty(used_workspaces.value)
 
     def destroy(self) -> None:
+        self.monitor.disconnect(self.monitor_handler)
         for button in self.buttons.values():
             button.destroy()
             self.remove(button)
@@ -198,8 +167,7 @@ class Workspaces(gtk.Box):
         self._scroll.disconnect(self._scroll_connection)
         self.remove_controller(self._scroll)
 
-        for handler in self.settings_handlers:
-            self.settings.unwatch(handler)
+        self.settings.unwatch(self.settings_handler)
 
         self._scroll = None  # type: ignore
         for ref, handler_id in self.ref_handlers.items():
@@ -214,17 +182,15 @@ class Workspaces(gtk.Box):
         now = perf_counter()
         if self._last_scroll < now - 0.25:
             self._last_scroll = now
-            action = "+1" if dy < 0 else "-1"
-            asyncio.create_task(
-                hyprland.client.dispatch(
-                    f"focus({{ workspace = \"{action}\" }})"
-                )
+            kwin.switch_workspace(
+                "+1" if dy < 0 else "-1", self.monitor.get_connector()
             )
 
     def update_active(
         self,
-        new_value: int
+        workspaces: dict[str, int]
     ) -> None:
+        new_value = workspaces.get(self.monitor.get_connector() or "")
         if not new_value:
             return
         if self._old_active == new_value:
@@ -240,8 +206,9 @@ class Workspaces(gtk.Box):
 
     def update_empty(
         self,
-        not_empty: set[int]
+        workspaces: dict[str, set[int]]
     ) -> None:
+        not_empty = workspaces.get(self.monitor.get_connector() or "", set())
         for button in self.buttons.values():
             is_empty = button.id not in not_empty
             toggle_css_class(button, "empty", is_empty)
@@ -634,24 +601,21 @@ class KeyboardLayout(FitHideable, gtk.Label):
             css_classes=("keyboard-layout", "bar-applet")
         )
 
-        self.update_layout(active_layout.value)
+        self.update_layout()
         self.set_visible(show_layout.value)
 
         self.handlers: dict[Ref[t.Any], int] = {
             show_layout: show_layout.watch(self.update_visible),
-            active_layout: active_layout.watch(self.update_layout)
+            active_layout: active_layout.watch(self.update_layout),
+            layout_tag: layout_tag.watch(self.update_layout)
         }
 
     def update_visible(self, new_value: bool) -> None:
         self.set_visible(new_value)
 
-    def update_layout(self, new_layout: str) -> None:
-        code_name = parse_xkb_layouts().get(  # parse_xkb_layouts has lru_cache
-            new_layout,
-            format.get_layout_tag(new_layout)  # Just in case
-        )
-        self.set_label(code_name)
-        self.set_tooltip_text(new_layout)
+    def update_layout(self, *args: t.Any) -> None:
+        self.set_label(layout_tag.value)
+        self.set_tooltip_text(active_layout.value)
 
     def destroy(self) -> None:
         for ref, handler_id in self.handlers.items():
@@ -794,48 +758,46 @@ class BrightnessApplet(Applet):
     __gtype_name__ = "BrightnessApplet"
 
     def __init__(self) -> None:
-        manager = get_backlight_manager()
-        self.manager = manager
+        self.device: BacklightDeviceView | None = None
         super().__init__(
             "brightness",
-            manager.devices[0].icon if manager.devices else "",
+            "brightness_7",
             self.open_brightness_menu
         )
-        if not manager.devices:
-            self.initialized = False
-            self.set_visible(False)
-        else:
-            self.device = BacklightDeviceView(manager.devices[0])
-            self.initialized = True
-            self.scroll = gtk.EventControllerScroll.new(
-                gtk.EventControllerScrollFlags.VERTICAL
-            )
-            self.scroll_handler = self.scroll.connect(
-                "scroll", self.on_scroll
-            )
-            self.add_controller(self.scroll)
+        self.scroll = gtk.EventControllerScroll.new(
+            gtk.EventControllerScrollFlags.VERTICAL
+        )
+        self.scroll_handler = self.scroll.connect(
+            "scroll", self.on_scroll
+        )
+        self.add_controller(self.scroll)
+        self.devices_handler = devices.watch(self.update_device)
+        self.update_device()
 
-            self.device_handler = self.device.watch(
-                "changed-external", self.update_tooltip
-            )
-            self.update_tooltip()
+    def update_device(self, *args: t.Any) -> None:
+        if self.device:
+            self.device.destroy()
+        self.set_visible(bool(devices.value))
+        if not devices.value:
+            self.device = None
+            return
+        self.device = BacklightDeviceView(devices.value[0])
+        self.device.watch("changed", self.update_tooltip)
+        self.update_tooltip()
 
     def update_tooltip(self, *args: t.Any) -> None:
-        if not self.manager.devices:
+        if not self.device:
             return
-
-        device = self.device
-        current = device.brightness
-        max_brightness = device.max_brightness
-
-        value = current / max_brightness * 100
+        self.set_label(self.device.icon.value)
+        value = self.device.brightness / self.device.max_brightness * 100
         self.set_tooltip_text(f"Brightness: {round(value)}%")
 
     def destroy(self) -> None:
-        if self.initialized:
-            self.remove_controller(self.scroll)
-            self.scroll.disconnect(self.scroll_handler)
-            self.device.unwatch(self.device_handler)
+        self.remove_controller(self.scroll)
+        self.scroll.disconnect(self.scroll_handler)
+        devices.unwatch(self.devices_handler)
+        if self.device:
+            self.device.destroy()
         super().destroy()
 
     def open_brightness_menu(self) -> None:
@@ -847,14 +809,13 @@ class BrightnessApplet(Applet):
         dx: float,
         dy: float
     ) -> None:
-        if not self.manager.devices:
+        if not self.device:
             return
 
-        device = self.device
-        current = device.brightness
-        max_brightness = device.max_brightness
+        current = self.device.brightness
+        max_brightness = self.device.max_brightness
         new = 5 / 100 * max_brightness * dy * -1 + current
-        device.set_brightness(
+        self.device.set_brightness(
             max(min(int(new), max_brightness), 1)
         )
 
@@ -1321,16 +1282,19 @@ class Bar(widget.LayerWindow):
         self.fit_needed_before = 0
         self.fit_pending = False
         self.fit_idle = -1
-        self.geometry_handler = monitor.connect(
-            "notify::geometry", self.queue_fit
+        self.monitor_handlers = (
+            monitor.connect("notify::geometry", self.queue_fit),
+            # One that was just plugged in gets its name a bit later
+            monitor.connect("notify::connector", self.update_background),
+            monitor.connect("notify::connector", self.update_hidden)
         )
 
         self.ref_handlers: dict[Ref[t.Any], int] = {
-            hyprland.active_client: hyprland.active_client.watch(
+            kwin.fullscreen_monitors: kwin.fullscreen_monitors.watch(
                 self.update_hidden
             ),
             _opened_windows: _opened_windows.watch(self.update_hidden),
-            hyprland.occupied_monitors: hyprland.occupied_monitors.watch(
+            kwin.occupied_monitors: kwin.occupied_monitors.watch(
                 self.update_background
             )
         }
@@ -1346,7 +1310,7 @@ class Bar(widget.LayerWindow):
                 "bar_background", self.update_background, True
             ),
             self.settings.watch(
-                "hyprland.gaps_out", self.change_floating, False
+                "windows.gaps_out", self.on_gaps_out, False
             )
         }
         self.old_fullscreen_state: bool | None = None
@@ -1361,7 +1325,7 @@ class Bar(widget.LayerWindow):
     def available_width(self) -> int:
         width = self.monitor.get_geometry().width
         if self.settings.get("floating_bar"):
-            width -= 2 * self.settings.get("hyprland.gaps_out")
+            width -= 2 * self.settings.get("windows.gaps_out")
         return int(width)
 
     def needed_width(self) -> int:
@@ -1429,7 +1393,7 @@ class Bar(widget.LayerWindow):
         toggle_css_class(self, "floating", value)
         self.queue_fit()
         if value:
-            gap = self.settings.get("hyprland.gaps_out")
+            gap = self.settings.get("windows.gaps_out")
             for edge in edges:
                 layer_shell.set_margin(self, edge, gap)
         else:
@@ -1463,21 +1427,11 @@ class Bar(widget.LayerWindow):
             self.set_visible(False)
             self.set_visible(True)
 
-        monitor_name = self.monitor.get_connector()
-        monitor_id = hyprland.monitor_ids.value.get(
-            monitor_name, self.monitor_id
-        )
-        active_client = hyprland.active_client.value.get(monitor_id)
-        set_visible = True
         if (
             len(_opened_windows.value) > 0
-            or active_client is None
+            or self.monitor.get_connector()
+            not in kwin.fullscreen_monitors.value
         ):
-            set_visible = True
-        else:
-            set_visible = not active_client.fullscreen
-
-        if set_visible is True:
             self.set_visible(True)
         else:
             weak_self = weakref.ref(self)
@@ -1497,7 +1451,8 @@ class Bar(widget.LayerWindow):
         if self.fit_idle != -1:
             glib.source_remove(self.fit_idle)
             self.fit_idle = -1
-        self.monitor.disconnect(self.geometry_handler)
+        for monitor_handler in self.monitor_handlers:
+            self.monitor.disconnect(monitor_handler)
         box = self.center_box
         start_widget = box.get_start_widget()
         center_widget = box.get_center_widget()
@@ -1527,7 +1482,6 @@ class Corners:
         monitor: gdk.Monitor
     ) -> None:
         self.settings = Settings()
-        self.decoration = self.settings.get_view_for("hyprland.decoration")
         self.application = application
         self.monitor = monitor
 
@@ -1545,19 +1499,22 @@ class Corners:
                 "bar_background", self.update_visible, False
             ),
             self.settings.watch(
-                "hyprland.gaps_out", self.update_rounding, False
+                "windows.gaps_out", self.update_rounding, False
             ),
-            self.decoration.watch(
-                "rounding", self.update_rounding, False
+            self.settings.watch(
+                "windows.rounding", self.update_rounding, False
             )
         )
-        self.occupied_handler = hyprland.occupied_monitors.watch(
+        self.occupied_handler = kwin.occupied_monitors.watch(
             self.update_transparent
+        )
+        self.monitor_handler = monitor.connect(
+            "notify::connector", self.update_transparent
         )
 
     def get_radius(self) -> int:
-        gap = self.settings.get("hyprland.gaps_out")
-        rounding = self.decoration.get("rounding")
+        gap = self.settings.get("windows.gaps_out")
+        rounding = self.settings.get("windows.rounding")
         return int(gap + rounding)
 
     def update_rounding(self, *args: t.Any) -> None:
@@ -1605,7 +1562,8 @@ class Corners:
             toggle_css_class(corner, "transparent", transparent)
 
     def destroy(self) -> None:
-        hyprland.occupied_monitors.unwatch(self.occupied_handler)
+        kwin.occupied_monitors.unwatch(self.occupied_handler)
+        self.monitor.disconnect(self.monitor_handler)
         self.destroy_windows()
         for handler in self.handlers:
             self.settings.unwatch(handler)

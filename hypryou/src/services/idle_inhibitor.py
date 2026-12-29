@@ -58,7 +58,7 @@ class IdleInhibitor:
             logger.debug("Trying to call Inhibit.")
         self._proxy.call(
             "Inhibit",
-            glib.Variant("(ss)", ("HyprYou", "User action")),
+            glib.Variant("(ss)", ("PlasmaYou", "User action")),
             gio.DBusCallFlags.NONE,
             -1,
             None,

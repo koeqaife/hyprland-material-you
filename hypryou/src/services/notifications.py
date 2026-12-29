@@ -23,7 +23,7 @@ PATH_WATCHER = "/org/freedesktop/Notifications"
 # Server name, vendor, version, protocol version
 server_information = glib.Variant(
     "(ssss)",
-    ("HyprYou", "koeqaife", "1.0", "1.3")
+    ("PlasmaYou", "SpeeNotPee", "1.0", "1.3")
 )
 server_capabilities = glib.Variant(
     "(as)",

@@ -6,6 +6,8 @@ from src.modules.settings.base import Hint
 from src.modules.settings.base import Category
 from src.modules.settings.base import int_kwargs, float_kwargs
 
+FROM_NORMAL = "The one from normal Plasma, at the next login"
+
 
 class InputPage(gtk.ScrolledWindow):
     __gtype_name__ = "SettingsInputPage"
@@ -21,6 +23,12 @@ class InputPage(gtk.ScrolledWindow):
             hscrollbar_policy=gtk.PolicyType.NEVER
         )
         self.box_children = (
+            SettingsBoolRow(
+                "Own input settings",
+                "Otherwise it's the ones from normal Plasma (at next login)",
+                "input.enabled",
+            ),
+
             Category("Keyboard"),
             SettingsTextRow(
                 "Keyboard model",
@@ -50,13 +58,6 @@ class InputPage(gtk.ScrolledWindow):
                 depends_on={"input.enabled"},
                 max_width_chars=12
             ),
-            SettingsTextRow(
-                "Keyboard rules",
-                "Name of the XKB ruleset",
-                "input.kb_rules",
-                depends_on={"input.enabled"},
-                max_width_chars=12
-            ),
             SettingsDropdownRow(
                 "Change layout keybind",
                 "Combination used to switch between layouts",
@@ -80,12 +81,6 @@ class InputPage(gtk.ScrolledWindow):
                 "input.numlock_by_default",
                 depends_on={"input.enabled"},
             ),
-            SettingsBoolRow(
-                "Use keybinds by current layout",
-                "Match keybinds to current keyboard layout symbols",
-                "input.resolve_binds_by_sym",
-                depends_on={"input.enabled"},
-            ),
             SettingsTextRow(
                 "Key repeat rate",
                 "Repeats per second for held keys",
@@ -106,7 +101,7 @@ class InputPage(gtk.ScrolledWindow):
             Category("Mouse & Pointer"),
             SettingsTextRow(
                 "Mouse sensitivity",
-                "Cursor speed adjustment",
+                "Cursor speed adjustment, from -1 to 1",
                 "input.sensitivity",
                 depends_on={"input.enabled"},
                 max_width_chars=6,
@@ -118,7 +113,7 @@ class InputPage(gtk.ScrolledWindow):
                 "input.accel_profile",
                 depends_on={"input.enabled"},
                 items=[
-                    DropdownItem("", "Default"),
+                    DropdownItem("", "Default", FROM_NORMAL),
                     DropdownItem(
                         "adaptive", "Adaptive",
                         "Acceleration based on speed"
@@ -128,12 +123,6 @@ class InputPage(gtk.ScrolledWindow):
                         "Constant acceleration"
                     )
                 ]
-            ),
-            SettingsBoolRow(
-                "Force no acceleration",
-                "Disable pointer acceleration completely",
-                "input.force_no_accel",
-                depends_on={"input.enabled"},
             ),
             SettingsBoolRow(
                 "Left handed",
@@ -147,7 +136,7 @@ class InputPage(gtk.ScrolledWindow):
                 "input.scroll_method",
                 depends_on={"input.enabled"},
                 items=[
-                    DropdownItem("", "Default"),
+                    DropdownItem("", "Default", FROM_NORMAL),
                     DropdownItem(
                         "2fg", "Two-fingers",
                         "Two-finger scroll"
@@ -159,10 +148,6 @@ class InputPage(gtk.ScrolledWindow):
                     DropdownItem(
                         "on_button_down", "On button",
                         "Scroll while button held"
-                    ),
-                    DropdownItem(
-                        "no_scroll", "Disable",
-                        "Disable scrolling"
                     )
                 ]
             ),
@@ -172,80 +157,13 @@ class InputPage(gtk.ScrolledWindow):
                 "input.natural_scroll",
                 depends_on={"input.enabled"},
             ),
-            SettingsDropdownRow(
-                "Focus mode",
-                "Controls window focus behavior on mouse move or click",
-                "input.follow_mouse",
-                depends_on={"input.enabled"},
-                items=[
-                    DropdownItem(
-                        0, "Standard",
-                        "Focus changes only when clicked on window"
-                    ),
-                    DropdownItem(
-                        1, "Follow",
-                        "Focus always changes to window under cursor"
-                    ),
-                    DropdownItem(
-                        2, "Click",
-                        "Click sets keyboard focus to window"
-                    ),
-                    DropdownItem(
-                        3, "Separate",
-                        "Click doesn't change keyboard focus"
-                    )
-                ]
-            ),
-            SettingsTextRow(
-                "Focus follow threshold",
-                "Cursor distance to change focus (Focus Follow mode)",
-                "input.follow_mouse_threshold",
-                depends_on={"input.enabled"},
-                max_width_chars=4,
-                **float_kwargs
-            ),
-            SettingsDropdownRow(
-                "Focus on close",
-                "Behavior of focus when you close window",
-                "input.focus_on_close",
-                depends_on={"input.enabled"},
-                items=[
-                    DropdownItem(0, "Next window"),
-                    DropdownItem(1, "Under cursor")
-                ]
-            ),
-            SettingsBoolRow(
-                "Mouse refocus",
-                "Change focus on hover only when crossing window boundary",
-                "input.mouse_refocus",
-                depends_on={"input.enabled"},
-            ),
-            SettingsDropdownRow(
-                "Float switch override focus",
-                "Focus behavior when toggling floating windows",
-                "input.float_switch_override_focus",
-                depends_on={"input.enabled"},
-                items=[
-                    DropdownItem(
-                        0, "Off",
-                        "No focus change on mode switch"
-                    ),
-                    DropdownItem(
-                        1, "Tiled-Float",
-                        "Focus follows cursor on tiled/floating switch"
-                    ),
-                    DropdownItem(
-                        2, "Plus float",
-                        "Also follows cursor on floating switches"
-                    )
-                ]
-            ),
 
             Category("Touchpad"),
             SettingsBoolRow(
                 "Touchpad settings enabled",
-                "If disabled hyprland's default settings will be used",
+                "Otherwise it's the ones from normal Plasma (at next login)",
                 "input.touchpad.enabled",
+                depends_on={"input.enabled"},
             ),
             SettingsBoolRow(
                 "Disable while typing",
@@ -267,7 +185,7 @@ class InputPage(gtk.ScrolledWindow):
             ),
             SettingsBoolRow(
                 "Clickfinger behavior",
-                "Map 1-3 finger taps to left, right, and middle click",
+                "Press with 1-3 fingers for left, right, and middle click",
                 "input.touchpad.clickfinger_behavior",
                 depends_on={"input.touchpad.enabled"},
             ),
@@ -281,18 +199,6 @@ class InputPage(gtk.ScrolledWindow):
                 "Tap-to-drag",
                 "Enable dragging by tapping and holding",
                 "input.touchpad.tap_and_drag",
-                depends_on={"input.touchpad.enabled"},
-            ),
-            SettingsBoolRow(
-                "Flip X",
-                "Reverse horizontal movement direction",
-                "input.touchpad.flip_x",
-                depends_on={"input.touchpad.enabled"},
-            ),
-            SettingsBoolRow(
-                "Flip Y",
-                "Reverse vertical movement direction",
-                "input.touchpad.flip_y",
                 depends_on={"input.touchpad.enabled"},
             ),
             SettingsTextRow(

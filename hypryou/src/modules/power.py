@@ -1,16 +1,18 @@
-from repository import gtk, layer_shell
+from repository import gio, glib, gtk, layer_shell
 from utils.debounce import sync_debounce
 from utils.logger import logger
-from src.services.login1 import get_login_manager
-from src.services.state import is_locked, close_window
+from src.services.dbus import send, system_bus
+from src.services.state import close_window, lock
 from src.services.mpris import players
-from src.services import hyprland
-import src.services.cliphist as cliphist
 from config import Settings
 from src import widget
 import weakref
-import asyncio
 import typing as t
+
+
+def leave(method: str) -> None:
+    """Lets the apps save their things first."""
+    send("org.kde.Shutdown", "/Shutdown", "org.kde.Shutdown", method)
 
 
 class ActionButton(gtk.Button):
@@ -52,7 +54,6 @@ class PowerMenu(gtk.Box):
         super().__init__(
             orientation=gtk.Orientation.VERTICAL
         )
-        self.login1 = get_login_manager()
         self.children = (
             ActionButton("lock", "Lock", self.on_lock),
             ActionButton("bedtime", "Sleep", self.on_sleep),
@@ -75,26 +76,27 @@ class PowerMenu(gtk.Box):
             )
 
     def on_lock(self, *args: t.Any) -> None:
-        is_locked.value = True
+        lock()
 
     def on_sleep(self, *args: t.Any) -> None:
-        is_locked.value = True
+        lock()
         for player in players.value.values():
             player.pause()
-        self.login1.suspend()
-
-    def on_logout(self, *args: t.Any) -> None:
-        if Settings().get("secure_cliphist"):
-            cliphist.secure_clear()
-        asyncio.create_task(
-            hyprland.client.dispatch("exit()")
+        system_bus.call(
+            "org.freedesktop.login1", "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager", "Suspend",
+            glib.Variant("(b)", (True,)), None,
+            gio.DBusCallFlags.NONE, -1, None, None
         )
 
+    def on_logout(self, *args: t.Any) -> None:
+        leave("logout")
+
     def on_restart(self, *args: t.Any) -> None:
-        self.login1.reboot()
+        leave("logoutAndReboot")
 
     def on_shutdown(self, *args: t.Any) -> None:
-        self.login1.power_off()
+        leave("logoutAndShutdown")
 
     def on_cancel(self, *args: t.Any) -> None:
         close_window("power_menu")

@@ -9,8 +9,7 @@ from config import APP_CACHE_DIR, CACHE_DIR, Settings
 from os.path import join as pjoin
 import os.path as path
 import json
-import src.services.hyprland as hyprland
-import asyncio
+import shlex
 
 apps = Ref[list["Application"]]([], name="applications", delayed_init=True)
 frequents = Ref[dict[str, int]]({}, name="app_frequents", delayed_init=True)
@@ -19,10 +18,27 @@ APP_FREQUENCY = pjoin(APP_CACHE_DIR, "apps-frequency.json")
 LEGACY_APP_FREQUENCY = pjoin(CACHE_DIR, "ags", "apps", "apps_frequency.json")
 
 
-def launch_detached(exec: str) -> None:
+def launch(command: str) -> None:
+    """In a unit of its own, or it would go down together with the shell."""
     if __debug__:
-        logger.debug("Running %s", exec)
+        logger.debug("Running %s", command)
+    gio.Subprocess.new(
+        [
+            "systemd-run", "--user", "--quiet", "--collect",
+            "--slice=app.slice", "--property=ExitType=cgroup",
+            # sh has to see the $ itself
+            "--expand-environment=no",
+            "sh", "-c", command
+        ],
+        gio.SubprocessFlags.NONE
+    )
 
+
+def open_uri(uri: str) -> None:
+    launch(f"xdg-open {shlex.quote(uri)}")
+
+
+def launch_detached(exec: str) -> None:
     parts = exec.split(" -- ", maxsplit=1)
     exec = parts[0]
 
@@ -31,12 +47,7 @@ def launch_detached(exec: str) -> None:
     )
     for placeholder in placeholders:
         exec = exec.replace(placeholder, "")
-    if __debug__:
-        logger.debug("Running %s", exec)
-
-    asyncio.create_task(
-        hyprland.client.exec(exec)
-    )
+    launch(exec)
 
 
 class Application:

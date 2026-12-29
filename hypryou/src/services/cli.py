@@ -1,100 +1,75 @@
 import os
 import asyncio
 import socket
-from config import HOME, socket_path, TEMP_DIR
+from config import socket_path
 from utils.colors import generate_by_settings
 from utils.logger import logger
 from utils.styles import reload_css
 from utils.handler import exit_reload
 from utils.service import AsyncService
 from src.services.mpris import current_player
-from src.services.state import set_random_wallpaper
-from src.services import state
-from config import Settings
+from src.services.apps import launch
+from src.services.dbus import notify_config
+from src.services.wallpaper import IMAGE_EXTENSIONS, set_random_wallpaper
+from src.services.wallpaper import is_engine, is_image
+from src.services import kwin, state
+from config import Settings, keep_copy, settings_path
 import traceback
 import typing as t
-import src.services.hyprland as hyprland
-from repository import gtk, gdk, gio
 
-TMP_SCREENSHOT_FILE = f"{TEMP_DIR}/screenshot.png"
-screenshot_mode_args = {
-    "region": "-m region",
-    "active": "-m active -m output",
-    "window": "-m window"
+# With False when it didn't work
+type Response = str | tuple[str, bool]
+
+SCREENSHOTS = {
+    "region": "--region",
+    "active": "--current",
+    "window": "--activewindow",
+    "all": "--fullscreen"
 }
+# The popups in src/modules
+WINDOWS = (
+    "apps_menu", "audio", "brightness", "calendar", "clients", "cliphist",
+    "emojis", "info", "keybindings", "mics", "players", "power_menu",
+    "sidebar", "tray"
+)
+WORKSPACES = tuple(map(str, range(1, 11)))
+ANIMATIONS = "--file kdeglobals --group {} --key AnimationDurationFactor"
 
 HELP = {
     "ping": "Respond with Pong",
     "reload": "Reload UI",
     "exit": "Exit UI",
     "sync_settings": "Apply settings.json changes",
-    "toggle_window": "Toggle window/popup visibility",
-    "open_window": "Open window/popup",
-    "close_window": "Close window/popup",
+    "toggle_window": f"Toggle popup: {", ".join(WINDOWS)}",
+    "open_window": "Open popup, same names",
+    "close_window": "Close popup, same names",
     "reload_css": "Reload CSS styles",
     "reload_colors": "Reload colors",
     "player": "Mini playerctl: play-pause, pause, next, prev, play",
     "apps": "Launch apps: files, editor, terminal, browser",
     "lock": "Lock session",
-    "screenshot": ("Take screenshot: region, active, " +
-                   "window; add freeze to pause screen"),
+    "screenshot": "Take screenshot: region, active, window, all",
     "help": "Show this help",
-    "settings": "Open settings",
-    "wallpaper": ("Change wallpapers. " +
-                  "Use 'random' instead of path to pick random"),
-    "toggle_animations": "Toggle animations in gtk and hyprland",
-    "move_window": "Moves window to workspace",
-    "move_window_silent": "Silently moves window to workspace",
-    "change_workspace": "Changes workspace"
+    "settings": "Open settings, on a page: {}",
+    "wallpaper": "Change wallpapers: path to an image, or 'random'",
+    "toggle_animations": "Toggle all animations",
+    "move_window": "Moves window to workspace and follows it: number",
+    "move_window_silent": "Moves window to workspace: number",
+    "change_workspace": "Changes workspace: number, +1, -1, empty"
 }
-animations = True
-screenshot_watcher: "ScreenshotWatcher | None" = None
 
 
-def launch_detached(exec: str) -> None:
-    asyncio.create_task(
-        hyprland.client.exec(exec)
-    )
+def get_page_names() -> list[str]:
+    from src.modules.settings.window import get_pages
+    return list(get_pages())
 
 
-class ScreenshotWatcher:
-    def __init__(self, path: str) -> None:
-        self.path = path
-        self.started = False
-        self.is_ready: bool | None = None  # None is if uninitialized
-        self.monitor: gio.FileMonitor | None = None
-        self.handler_id: int | None = None
-        self.file = gio.File.new_for_path(self.path)
-
-    def start(self) -> None:
-        self.is_ready = False
-        if self.started:
-            return
-        self.monitor = self.file.monitor_file(
-            gio.FileMonitorFlags.NONE,
-            None,
-        )
-        self.handler_id = self.monitor.connect("changed", self._on_changed)
-        self.started = True
-
-    def _on_changed(
-        self,
-        monitor: gio.FileMonitor,
-        file: gio.File,
-        other_file: gio.File,
-        event_type: gio.FileMonitorEvent,
-    ) -> None:
-        if event_type == gio.FileMonitorEvent.CHANGES_DONE_HINT:
-            self._on_file_ready()
-
-    def _on_file_ready(self) -> None:
-        if self.is_ready is not False:
-            return
-        self.is_ready = True
-
-        launch_detached(
-            f"satty -f {self.path} --copy-command wl-copy"
-        )
+def on_window(action: t.Callable[[str], None], name: str) -> Response:
+    if name not in WINDOWS:
+        windows = ", ".join(WINDOWS)
+        return f"Couldn't find popup {name!r}.\nAll popups: {windows}", False
+    action(name)
+    return "ok"
 
 
 class CliRequest:
@@ -105,7 +80,7 @@ class CliRequest:
         return "pong"
 
     def do_reload(self, args: str) -> tuple[str, bool]:
-        if os.getenv("HYPRYOU_WATCHDOG"):
+        if os.getenv("PLASMAYOU_WATCHDOG"):
             return "ok", True
         else:
             return "Not running in watchdog, skipped...", False
@@ -119,67 +94,70 @@ class CliRequest:
     def post_exit(self, args: str) -> None:
         exit(0)
 
-    def do_sync_settings(self, args: str) -> str:
-        Settings().sync()
+    def do_sync_settings(self, args: str) -> Response:
+        try:
+            Settings().sync()
+        except ValueError as e:
+            # The next change saves over it
+            copy = keep_copy(settings_path)
+            return (
+                f"Nothing changed, settings.json is broken: {e}\n"
+                f"There's a copy in {copy}", False
+            )
         return "ok"
 
-    def do_settings(self, page: str) -> str:
+    def do_settings(self, page: str) -> Response:
+        if page and page not in (names := get_page_names()):
+            return (
+                f"Couldn't find page {page!r}.\nAll pages: {", ".join(names)}",
+                False
+            )
         state.open_settings(page or "default")
         return "ok"
 
-    def do_toggle_window(self, window_name: str) -> str:
-        state.toggle_window(window_name)
-        return "ok"
+    def do_toggle_window(self, window_name: str) -> Response:
+        return on_window(state.toggle_window, window_name)
 
     def do_toggle_animations(self, *args: str) -> str:
-        global animations
-        display = gdk.Display.get_default()
-        settings = gtk.Settings.get_for_display(display)
-        if animations:
-            animations = False
-            asyncio.create_task(
-                hyprland.client.raw("keyword animations:enabled false")
-            )
-            settings.set_property("gtk-enable-animations", False)
-        else:
-            animations = True
-            asyncio.create_task(
-                hyprland.client.raw("keyword animations:enabled true")
-            )
-            settings.set_property("gtk-enable-animations", True)
+        asyncio.create_task(toggle_animations())
         return "ok"
 
     def do_reload_colors(self, *args: str) -> str:
         generate_by_settings(force=True)
         return "ok"
 
-    def do_close_window(self, window_name: str) -> str:
-        state.close_window(window_name)
-        return "ok"
+    def do_close_window(self, window_name: str) -> Response:
+        return on_window(state.close_window, window_name)
 
-    def do_open_window(self, window_name: str) -> str:
-        state.open_window(window_name)
-        return "ok"
+    def do_open_window(self, window_name: str) -> Response:
+        return on_window(state.open_window, window_name)
 
     def do_reload_css(self, args: str) -> str:
         reload_css()
         return "ok"
 
-    def do_player(self, action: str) -> str:
+    def do_player(self, action: str) -> Response:
         if not current_player.value:
-            return "no players"
+            return "no players", False
         current = current_player.value[1]
         actions = {
             "play-pause": current.play_pause,
             "play": current.play,
             "pause": current.pause,
             "next": current.next,
+            "prev": current.previous,
             "previous": current.previous
         }
+        if action not in actions:
+            _actions = ", ".join(actions)
+            return (
+                f"Couldn't find action {action!r}.\nAll actions: {_actions}",
+                False
+            )
         actions[action]()
         return "ok"
 
-    def do_apps(self, app: str) -> str:
+    def do_apps(self, app: str) -> Response:
         settings = Settings()
         apps = {
             "files": settings.get("apps.files"),
@@ -189,128 +167,67 @@ class CliRequest:
         }
         exec = apps.get(app)
         if exec is not None:
-            launch_detached(exec)
+            launch(exec)
         else:
             _apps = ", ".join(apps.keys())
-            return f"Couldn't find app {repr(app)}.\nAll apps: {_apps}"
+            return f"Couldn't find app {app!r}.\nAll apps: {_apps}", False
         return "ok"
 
     def do_lock(self, args: str) -> str:
-        state.is_locked.value = True
+        state.lock()
         return "ok"
 
-    def do_screenshot(self, _mode: str) -> str:
-        import shutil
-
-        mode = _mode.split()[0] if _mode else "region"
-        if mode not in screenshot_mode_args:
-            modes = ", ".join(screenshot_mode_args.keys())
-            return f"Couldn't find mode {mode}. All modes: {modes}"
-        args = []
-        args.append(screenshot_mode_args[mode])
-        if "freeze" in _mode:
-            args.append("--freeze")
-        if shutil.which("satty"):
-            global screenshot_watcher
-            command = (
-                f"hyprshot {" ".join(args)} -s -o '{TEMP_DIR}' "
-                "-f 'screenshot.png'"
-            )
-            launch_detached(command)
-
-            if screenshot_watcher is None:
-                screenshot_watcher = ScreenshotWatcher(TMP_SCREENSHOT_FILE)
-
-            screenshot_watcher.start()
-        else:
-            args.append(f"-o {HOME}/Pictures/screenshots")
-            command = f"bash -c \"hyprshot {" ".join(args)}\""
-            launch_detached(command)
+    def do_screenshot(self, mode: str) -> Response:
+        mode = mode or "region"
+        if mode not in SCREENSHOTS:
+            modes = ", ".join(SCREENSHOTS)
+            return f"Couldn't find mode {mode!r}.\nAll modes: {modes}", False
+        launch(f"spectacle {SCREENSHOTS[mode]}")
         return "ok"
 
-    def do_wallpaper(self, wallpaper: str) -> str:
+    def do_wallpaper(self, wallpaper: str) -> Response:
         if not wallpaper:
-            return "Usage: wallpaper <path>/random"
+            return "Usage: wallpaper <path>/random", False
         elif wallpaper == "random":
             set_random_wallpaper()
+        elif not os.path.isfile(wallpaper):
+            return "Is not a file!", False
+        elif not is_image(wallpaper) and not is_engine(wallpaper):
+            types = ", ".join(sorted(IMAGE_EXTENSIONS))
+            return f"It has to be one of these: {types}", False
         else:
-            if os.path.isfile(wallpaper):
-                Settings().set("appearance.wallpaper", wallpaper)
-            else:
-                return "Is not a file!"
+            Settings().set("appearance.wallpaper", wallpaper)
         return "ok"
 
     def do_help(self, args: str) -> str:
         max_cmd_len = max((len(cmd) for cmd in HELP), default=0)
         output = ""
         for cmd, help in HELP.items():
+            if cmd == "settings":
+                help = help.format(", ".join(get_page_names()))
             padding = " " * (max_cmd_len - len(cmd))
             output += f"{cmd}{padding} -> {help}\n"
         return output
 
-    def do_change_workspace(self, workspace_id: str) -> str:
-        if not workspace_id.isdigit():
-            return "Wrong workspace ID"
-        if not Settings().get("separated_workspaces"):
-            asyncio.create_task(
-                hyprland.client.dispatch(
-                    f"focus({{ workspace = {workspace_id} }})"
-                )
-            )
+    def do_change_workspace(self, workspace: str) -> Response:
+        if workspace in WORKSPACES:
+            kwin.switch_workspace(int(workspace))
+        elif workspace in ("+1", "-1", "empty"):
+            kwin.switch_workspace(workspace)
         else:
-            active_monitor = hyprland.get_workspace_slot(
-                hyprland.active_monitor_name.value,
-                hyprland.active_monitor_id.value
-            )
-            _workspace_id = int(workspace_id) + (10 * active_monitor)
-            asyncio.create_task(
-                hyprland.client.dispatch(
-                    f"focus({{ workspace = {_workspace_id} }})"
-                )
-            )
+            return "Wrong workspace ID", False
         return "ok"
 
-    def do_move_window(self, workspace_id: str) -> str:
-        if not workspace_id.isdigit():
-            return "Wrong workspace ID"
-        if not Settings().get("separated_workspaces"):
-            asyncio.create_task(hyprland.client.dispatch(
-                "window.move" +
-                f"({{ workspace = {workspace_id}, follow = true }})"
-            ))
-        else:
-            active_monitor = hyprland.get_workspace_slot(
-                hyprland.active_monitor_name.value,
-                hyprland.active_monitor_id.value
-            )
-            _workspace_id = int(workspace_id) + (10 * active_monitor)
-            asyncio.create_task(
-                hyprland.client.dispatch(
-                    "window.move" +
-                    f"({{ workspace = {_workspace_id}, follow = true }})"
-                )
-            )
+    def do_move_window(
+        self, workspace_id: str, follow: bool = True
+    ) -> Response:
+        if workspace_id not in WORKSPACES:
+            return "Wrong workspace ID", False
+        kwin.move_window(int(workspace_id), follow)
         return "ok"
 
-    def do_move_window_silent(self, workspace_id: str) -> str:
-        if not workspace_id.isdigit():
-            return "Wrong workspace ID"
-        if not Settings().get("separated_workspaces"):
-            asyncio.create_task(hyprland.client.dispatch(
-                "window.move" +
-                f"({{ workspace = {workspace_id}, follow = false }})"
-            ))
-        else:
-            active_monitor = hyprland.get_workspace_slot(
-                hyprland.active_monitor_name.value,
-                hyprland.active_monitor_id.value
-            )
-            _workspace_id = int(workspace_id) + (10 * active_monitor)
-            asyncio.create_task(hyprland.client.dispatch(
-                "window.move" +
-                f"({{ workspace = {_workspace_id}, follow = false }})"
-            ))
-        return "ok"
+    def do_move_window_silent(self, workspace_id: str) -> Response:
+        return self.do_move_window(workspace_id, False)
 
 
 async def handle_client(
@@ -328,7 +245,8 @@ async def handle_client(
             response, success = _response
         else:
             response, success = _response, True
-        writer.write(response.encode())
+        # plasmayouctl exits with the first byte
+        writer.write(bytes([not success]) + response.encode())
         await writer.drain()
         writer.close()
         await writer.wait_closed()
@@ -352,9 +270,37 @@ async def handle_client(
                     )
 
 
+toggle_lock = asyncio.Lock()
+
+
+async def toggle_animations() -> None:
+    speed = ANIMATIONS.format("KDE")
+    # The speed from System Settings, for when they're back on
+    saved = ANIMATIONS.format("PlasmaYou")
+    # One after the other, or the second one saves the 0 of the first one
+    async with toggle_lock:
+        process = await asyncio.create_subprocess_shell(
+            f"now=$(kreadconfig6 {speed} --default 1);"
+            f"if [ \"$now\" = 0 ]; then"
+            f" kwriteconfig6 {speed} $(kreadconfig6 {saved} --default 1);"
+            f"else kwriteconfig6 {saved} $now; kwriteconfig6 {speed} 0; fi"
+        )
+        await process.wait()
+        notify_config("kdeglobals", [("KDE", "AnimationDurationFactor")])
+
+
+async def run_command(command: str) -> None:
+    """For our own shortcuts, those don't need a socket."""
+    response, post = await handle_request(command)
+    if post is not None and not isinstance(response, tuple):
+        post()
+    elif post is not None and response[1]:
+        post()
+
+
 async def handle_request(
     data: str
-) -> tuple[str | tuple[str, bool], t.Callable[[], object] | None]:
+) -> tuple[Response, t.Callable[[], object] | None]:
     parts = data.strip().split(" ", 1)
     command = parts[0]
     args = parts[1] if len(parts) > 1 else ""
@@ -367,7 +313,7 @@ async def handle_request(
             post_method = getattr(request, post_attr, None)
             if callable(method):
                 return (
-                    t.cast(str | tuple[str, bool], method(args)),
+                    t.cast(Response, method(args)),
                     lambda: post_method(args)
                     if post_method and callable(post_method)
                     else None
@@ -378,8 +324,8 @@ async def handle_request(
             "Error while calling %s", attr,
             exc_info=e
         )
-        return tb, None
-    return "unknown request", None
+        return (tb, False), None
+    return ("unknown request", False), None
 
 
 def is_socket_exists() -> bool:

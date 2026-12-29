@@ -1,0 +1,24 @@
+[Unit]
+Description=PlasmaYou
+PartOf=graphical-session.target
+After=plasma-kwin_wayland.service plasma-kded6.service plasma-plasmashell.service
+ConditionEnvironment=PLASMAYOU_SESSION=1
+StartLimitIntervalSec=60
+StartLimitBurst=5
+OnFailure=plasmayou-crashed.service
+
+[Service]
+Environment=PLASMAYOU_WATCHDOG=1
+WorkingDirectory=/usr/lib/plasmayou
+ExecStart=/usr/bin/python -O hypryou_ui.py
+Restart=on-failure
+RestartSec=0.2
+# without this OnFailure= runs after every single crash
+RestartMode=direct
+# plasmayouctl reload
+SuccessExitStatus=SIGRTMIN+3
+RestartForceExitStatus=SIGRTMIN+3
+Slice=session.slice
+
+[Install]
+WantedBy=plasma-workspace.target

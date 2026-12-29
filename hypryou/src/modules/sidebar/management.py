@@ -8,7 +8,7 @@ from src.services.network import get_network, Primary
 import os
 from src.services.idle_inhibitor import inhibited, get_inhibitor
 from src.services.notifications import dnd
-from src.services.hyprland import night_light
+from src.services.kwin import night_light
 from src.services.state import open_settings, close_window
 from src import widget
 

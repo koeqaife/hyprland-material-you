@@ -1,0 +1,8 @@
+[Unit]
+Description=Tells that PlasmaYou crashed
+PartOf=graphical-session.target
+
+[Service]
+# not a oneshot: that's still starting while the dialog is open, and KDE
+# doesn't log out while something in the session starts
+ExecStart=/bin/sh -c 'kdialog --title PlasmaYou --yes-label Restart --no-label Close --warningyesno "PlasmaYou crashed too many times.\n\nThe log is in: journalctl --user -u plasmayou\nCtrl+Alt+T opens a terminal, Alt+Space runs a command." && systemctl --user reset-failed plasmayou.service && systemctl --user restart plasmayou.service'

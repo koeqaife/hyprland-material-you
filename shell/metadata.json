@@ -1,0 +1,17 @@
+{
+    "KPackageStructure": "Plasma/Shell",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "SpeeNotPee"
+            }
+        ],
+        "Description": "Only the wallpaper and the lock screen, the rest is PlasmaYou's own",
+        "Icon": "user-desktop",
+        "Id": "io.github.speenotpee.plasmayou",
+        "License": "GPL-3.0",
+        "Name": "PlasmaYou"
+    },
+    "X-KDE-ParentApp": "org.kde.plasmashell",
+    "X-Plasma-APIVersion": "2"
+}

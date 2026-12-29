@@ -8,7 +8,7 @@ from utils.logger import logger
 from utils.service import Service, Signals
 import typing as t
 
-lid_is_closed = Ref(False, name="lid_is_closed")
+on_battery = Ref(False, name="on_battery")
 
 
 class BatteryState(int, Enum):
@@ -90,6 +90,7 @@ class UPower(Signals):
         self.battery_icon = Ref("battery_unknown", name="battery_icon")
         self.display_cache_properties()
         self.upower_cache_properties()
+        on_battery.value = bool(self.upower_prop("OnBattery"))
 
     def display_prop(self, property_name: str) -> t.Any:
         value = self._display_proxy.get_cached_property(property_name)
@@ -185,8 +186,8 @@ class UPower(Signals):
         invalidated_properties: list[str]
     ) -> None:
         changed_properties = changed_properties_variant.unpack()
-        if "LidIsClosed" in changed_properties:
-            lid_is_closed.value = changed_properties["LidIsClosed"]
+        if "OnBattery" in changed_properties:
+            on_battery.value = changed_properties["OnBattery"]
         self.upower_cache_properties()
 
     def display_call_method(

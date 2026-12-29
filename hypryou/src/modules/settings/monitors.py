@@ -1,42 +1,148 @@
-import math
-import types
-from utils.ref import Ref
-from utils.styles import toggle_css_class
-from repository import gtk, glib
-from config import Settings
-import typing as t
-from src.services.hyprland import MonitorDict
-import src.services.hyprland as hyprland
 import asyncio
-import src.widget as widget
+import json
+import math
+import subprocess
+import typing as t
 import weakref
+from repository import gtk, glib
 from src.variables import Globals
+from utils.layout import Box, arrange, to_corner
+from utils.logger import logger
+from utils.styles import toggle_css_class
+import src.widget as widget
 
-from src.modules.settings.base import RowTemplate
+from src.modules.settings.base import Category
 from src.modules.settings.base import DropdownRow, DropdownItem
+from src.modules.settings.base import RowTemplate
 from src.modules.settings.base import TextRow
 from src.modules.settings.base import SwitchRow
 
-# I finally made it! I hate it so much
-# Input settings were much more boring that this tho
-# it turned out to spaghetti code tho, but who cares?
-# Me in the future: O_O; WHAT THE HELLY I'VE DONE??!?!?!?
+# KScreen's numbers
+ROTATIONS = {
+    1: "none", 2: "left", 4: "inverted", 8: "right",
+    16: "flipped", 32: "flipped90", 64: "flipped180", 128: "flipped270"
+}
+VRR = {0: "never", 1: "always", 2: "automatic"}
+SIDEWAYS = ("left", "right", "flipped90", "flipped270")
+
+type State = dict[str, str]
+type Output = dict[str, t.Any]
 
 
-def bool_to_digit_str(b: bool) -> str:
-    if isinstance(b, str):
-        return b
-
-    return "1" if b else "0"
+def on_off(value: bool) -> str:
+    return "enable" if value else "disable"
 
 
-def check_position(value: str) -> bool:
-    try:
-        x, y = value.split("x")
-        _ = int(x), int(y)
-        return True
-    except ValueError:
-        return False
+def get_state(output: Output, names: dict[int, str]) -> State:
+    """The output like kscreen-doctor wants to hear it"""
+    state = {
+        "mode": output["currentModeId"],
+        "position": f"{output["pos"]["x"]},{output["pos"]["y"]}",
+        "scale": f"{output["scale"]:g}",
+        "rotation": ROTATIONS.get(output["rotation"], "none"),
+        "priority": str(output["priority"]),
+        "mirror": names.get(output["replicationSource"], "none")
+    }
+    # These only show up when the monitor can do it
+    if "enabled" in output:
+        state = {"enabled": on_off(output["enabled"])} | state
+    if "vrrPolicy" in output:
+        state["vrrpolicy"] = VRR[output["vrrPolicy"]]
+    if "hdr" in output:
+        state["hdr"] = on_off(output["hdr"])
+        state["wcg"] = on_off(output.get("wcg", output["hdr"]))
+    if "sdr-brightness" in output:
+        state["sdr-brightness"] = str(output["sdr-brightness"])
+    return state
+
+
+def get_arguments(changes: dict[str, State]) -> list[str]:
+    return [
+        f"output.{name}.{value}" if key == "enabled"
+        else f"output.{name}.{key}.{value}"
+        for name, state in changes.items()
+        for key, value in state.items()
+    ]
+
+
+def is_on(state: State) -> bool:
+    return state.get("enabled") != "disable"
+
+
+def has_place(state: State, states: dict[str, State]) -> bool:
+    """KWin only lets it mirror a monitor that's on"""
+    source = states.get(state["mirror"])
+    return is_on(state) and (source is None or not is_on(source))
+
+
+def get_box(output: Output, state: State) -> Box:
+    size = next(
+        mode["size"] for mode in output["modes"] if mode["id"] == state["mode"]
+    )
+    # KWin only knows 120ths, and rounds up
+    steps = round(float(state["scale"]) * 120)
+    sides = [
+        math.ceil(size[side] * 120 / steps) for side in ("width", "height")
+    ]
+    if state["rotation"] in SIDEWAYS:
+        sides.reverse()
+    x, y = state["position"].split(",")
+    return Box(int(x), int(y), *sides)
+
+
+def make_room(
+    changes: dict[str, State],
+    states: dict[str, State],
+    outputs: dict[str, Output]
+) -> dict[str, State]:
+    """The other monitors have to move too, so they get changes as well"""
+    changed = {
+        name: state | changes.get(name, {}) for name, state in states.items()
+    }
+    before, after = (
+        {
+            name: get_box(outputs[name], state)
+            for name, state in side.items() if has_place(state, side)
+        }
+        for side in (states, changed)
+    )
+    if before == after:
+        return changes
+    moved = [
+        name for name in after
+        if name not in before or "position" in changes.get(name, {})
+    ]
+    boxes = arrange(before, after, moved)
+    # KWin remembers where the others were, and that has to fit when they're
+    # back. Their size doesn't matter until then
+    for name in changed.keys() - boxes.keys():
+        x, y = changed[name]["position"].split(",")
+        boxes[name] = Box(int(x), int(y), 0, 0)
+    changes = {name: dict(change) for name, change in changes.items()}
+    for name, box in to_corner(boxes).items():
+        changes.setdefault(name, {})["position"] = f"{box.x},{box.y}"
+    return changes
+
+
+async def run_doctor(*args: str) -> str:
+    process = await asyncio.create_subprocess_exec(
+        "kscreen-doctor", *args, stdout=subprocess.PIPE
+    )
+    output, _ = await process.communicate()
+    return output.decode()
+
+
+def is_position(text: str) -> bool:
+    parts = text.split(",")
+    return len(parts) == 2 and all(p.strip().isdigit() for p in parts)
+
+
+def is_scale(text: str) -> bool:
+    return text.isdigit() and 50 <= int(text) <= 300
+
+
+def is_nits(text: str) -> bool:
+    return text.isdigit() and 100 <= int(text) <= 1000
 
 
 class YesNoDialog(gtk.ApplicationWindow):
@@ -160,20 +266,14 @@ class MonitorsPage(gtk.Box):
             orientation=gtk.Orientation.VERTICAL
         )
 
-        self._finished = False
-        self._ref = t.cast(
-            Ref[list[dict[str, str]]],
-            Settings().get_ref("monitors")
-        )
         self._dialog: YesNoDialog | None = None
-        self.original_settings: dict[str, dict[str, str]] = {}
-        self.settings: dict[str, dict[str, str]] = {}
+        self.current = ""
+        self.outputs: dict[str, dict[str, t.Any]] = {}
+        self.states: dict[str, State] = {}
+        self.changes: dict[str, State] = {}
+        self.updating = False
 
-        self.current_monitor = ""
-        self.monitors: dict[str, MonitorDict] = {}
-
-        self.monitor_items: dict[str, DropdownItem] = {}
-        self.monitor_selector = DropdownRow(
+        self.selector = DropdownRow(
             "Monitor",
             "Select monitor to configure",
             items=[], on_selected=self.on_select_monitor
@@ -184,153 +284,106 @@ class MonitorsPage(gtk.Box):
             valign=gtk.Align.CENTER,
             halign=gtk.Align.CENTER
         )
-        self.monitor_selector.append(self.refresh_button)
+        self.selector.append(self.refresh_button)
 
-        self.monitor_enabled = SwitchRow(
+        self.enabled = SwitchRow(
             "Enabled",
-            "Enabled or disable monitor",
-            on_changed=self.on_monitor_enabled
+            "Enable or disable monitor",
+            on_changed=self.on_switch
         )
-
-        self.modes_items: list[DropdownItem] = []
-        self._cached_custom = DropdownItem("custom", "Custom")
-        self.mode_selector = DropdownRow(
-            "Select mode",
-            "Screen resolution and hertz",
-            items=[self._cached_custom],
-            on_selected=self.on_select_mode
+        self.primary = SwitchRow(
+            "Primary",
+            "The one that comes first",
+            on_changed=self.on_switch
         )
-
-        self.custom_mode = TextRow(
-            "Custom mode",
-            "Set custom monitor mode",
-            on_text_changed=self.make_text_handler("mode")
+        self.hdr = SwitchRow(
+            "HDR",
+            "High dynamic range and wide colors",
+            on_changed=self.on_switch
         )
-
         self.position = TextRow(
             "Position",
-            "Position of the monitor in pixels",
-            on_text_changed=self.on_position,
+            "Where its top left corner is, like 1920,0. The others make room",
+            on_text_changed=self.on_text,
             max_width_chars=10
         )
-
-        self.workspace_group = TextRow(
-            "Workspace group",
-            "Which block of workspaces this monitor gets (1, 2, 3...)",
-            on_text_changed=self.on_workspace_group,
-            max_length=2,
-            max_width_chars=3
-        )
-
         self.scale = TextRow(
             "Scale",
-            "Monitor scale",
-            on_text_changed=self.on_scale,
-            max_length=4,
+            "Monitor scale, from 50 to 300",
+            on_text_changed=self.on_text,
+            max_length=3,
             max_width_chars=3,
             right_icon="percent"
         )
-
-        self.color_management = DropdownRow(
-            "Color management preset",
-            "How colors will look like on your monitor",
-            items=[
-                DropdownItem(
-                    "auto", "Auto",
-                    "sRGB for 8bpc, wide for 10bpc if supported (recommended)"
-                ),
-                DropdownItem(
-                    "srgb", "sRGB",
-                    "sRGB primaries (default)"
-                ),
-                DropdownItem(
-                    "wide", "Wide",
-                    "wide color gamut, BT2020 primaries"
-                ),
-                DropdownItem(
-                    "edid", "Edid",
-                    "Primaries from edid (known to be inaccurate)"
-                ),
-                DropdownItem(
-                    "hdr", "HDR",
-                    "Wide color gamut and HDR PQ transfer function"
-                ),
-                DropdownItem(
-                    "hdredid", "HDR-Edid",
-                    "Same as hdr with edid primaries"
-                )
-            ],
-            on_selected=self.on_color_management
+        self.sdr_brightness = TextRow(
+            "SDR brightness",
+            "How bright normal content is in HDR mode (100-1000 nits)",
+            on_text_changed=self.on_text,
+            max_length=4,
+            max_width_chars=4
         )
-
-        self.transform = DropdownRow(
-            "Transform",
+        self.mode = DropdownRow(
+            "Mode",
+            "Screen resolution and hertz",
+            items=[],
+            on_selected=self.on_dropdown
+        )
+        self.rotation = DropdownRow(
+            "Rotation",
             "Rotate or flip your screen however you need",
             items=[
-                DropdownItem("0", "None"),
-                DropdownItem("1", "90°"),
-                DropdownItem("2", "180°"),
-                DropdownItem("3", "270°"),
-                DropdownItem("4", "Flipped"),
-                DropdownItem("5", "Flipped + 90°"),
-                DropdownItem("6", "Flipped + 180°"),
-                DropdownItem("7", "Flipped + 270°")
+                DropdownItem("none", "None"),
+                DropdownItem("left", "90° left"),
+                DropdownItem("right", "90° right"),
+                DropdownItem("inverted", "Upside down"),
+                DropdownItem("flipped", "Flipped"),
+                DropdownItem("flipped90", "Flipped + 90°"),
+                DropdownItem("flipped180", "Flipped + 180°"),
+                DropdownItem("flipped270", "Flipped + 270°")
             ],
-            on_selected=self.make_dropdown_handler("transform")
+            on_selected=self.on_dropdown
         )
-
         self.vrr = DropdownRow(
             "VRR",
             "Adaptive Sync",
             items=[
-                DropdownItem("", "Default"),
-                DropdownItem("0", "Off"),
-                DropdownItem("1", "On"),
-                DropdownItem("2", "Fullscreen only"),
-                DropdownItem("3", "Fullscreen Games/Video")
+                DropdownItem("never", "Off"),
+                DropdownItem("always", "On"),
+                DropdownItem("automatic", "Automatic")
             ],
-            on_selected=self.make_dropdown_handler("vrr")
+            on_selected=self.on_dropdown
         )
-
-        self.mirror = TextRow(
+        self.mirror = DropdownRow(
             "Mirror",
             "Copy screen from another monitor",
-            on_text_changed=self.make_text_handler("mirror")
+            items=[],
+            on_selected=self.on_dropdown
         )
 
-        self.bitdepth = TextRow(
-            "Bitdepth",
-            "Number of bits used per color channel (e.g. 8, 10)",
-            on_text_changed=self.on_bitdepth,
-            max_length=4,
-            max_width_chars=3
-        )
-
-        self.sdr_brightness = TextRow(
-            "SDR brightness",
-            "Brightness multiplier for SDR content in HDR mode (default 1.0)",
-            on_text_changed=self.on_sdr_brightness,
-            max_length=5,
-            max_width_chars=4
-        )
-        self.sdr_brightness.set_visible(False)
+        # Which row is which setting, and what may be typed in
+        self.keys: dict[RowTemplate, str] = {
+            self.enabled: "enabled",
+            self.primary: "priority",
+            self.mode: "mode",
+            self.position: "position",
+            self.scale: "scale",
+            self.rotation: "rotation",
+            self.mirror: "mirror",
+            self.vrr: "vrrpolicy",
+            self.hdr: "hdr",
+            self.sdr_brightness: "sdr-brightness"
+        }
+        self.checks: dict[RowTemplate, t.Callable[[str], bool]] = {
+            self.position: is_position,
+            self.scale: is_scale,
+            self.sdr_brightness: is_nits
+        }
 
         self.children = (
-            self.monitor_selector,
-            gtk.Separator(),
-            self.monitor_enabled,
-            self.mode_selector,
-            self.custom_mode,
-            self.position,
-            self.workspace_group,
-            self.scale,
-            self.color_management,
-            self.sdr_brightness,
-            self.transform,
-            self.mirror,
-            self.vrr,
-            self.bitdepth
+            self.selector, Category("Monitor"), *self.keys
         )
+        for child in self.children:
+            self.box.append(child)
 
         self.actions_box = gtk.Box(
             css_classes=("actions-box",),
@@ -350,7 +403,7 @@ class MonitorsPage(gtk.Box):
 
         self.button_handlers = {
             self.cancel_button: self.cancel_button.connect(
-                "clicked", self.cancel
+                "clicked", self.sync
             ),
             self.save_button: self.save_button.connect(
                 "clicked", self.save
@@ -359,97 +412,131 @@ class MonitorsPage(gtk.Box):
                 "clicked", self.sync
             )
         }
-
-        for child in self.children:
-            self.box.append(child)
-
         self.append(self.scrollable)
         self.append(self.actions_box)
-
         self.sync()
 
     def sync(self, *args: t.Any) -> None:
         asyncio.create_task(self.sync_async())
 
     async def sync_async(self) -> None:
-        monitors = await hyprland.get_monitors()
-        for monitor in monitors:
-            if monitor["name"] not in self.monitor_items.keys():
-                self.monitor_items[monitor["name"]] = DropdownItem(
-                    monitor["name"], monitor["name"],
-                    monitor["description"]
-                )
-                self.monitor_selector.set_items(
-                    list(self.monitor_items.values())
-                )
-        self.monitors = {
-            monitor["name"]: monitor
-            for monitor in monitors
+        text = await run_doctor("-j")
+        try:
+            outputs = json.loads(text[text.index("{"):])["outputs"]
+        except (ValueError, KeyError) as e:
+            logger.error("KScreen didn't answer", exc_info=e)
+            return
+        names = {output["id"]: output["name"] for output in outputs}
+        self.outputs = {
+            output["name"]: output for output in outputs
+            if output["connected"]
         }
-        self.settings = {
-            monitor_setting["output"]: monitor_setting
-            for monitor_setting in self._ref.unpack()
-            if monitor_setting.get("output")
+        self.states = {
+            name: get_state(output, names)
+            for name, output in self.outputs.items()
         }
-        self.original_settings = {
-            key: dict(value)
-            for key, value in self.settings.items()
-        }
+        self.changes = {}
         self.save_button.set_sensitive(False)
 
-        cur_monitor = self.monitors.get(self.current_monitor)
-        if cur_monitor is None:
-            return
-        self.update_all(cur_monitor)
+        self.updating = True
+        self.selector.set_items([
+            DropdownItem(name, name) for name in self.outputs
+        ])
+        if self.current not in self.outputs:
+            self.current = next(iter(self.outputs), "")
+        self.selector.set_current(self.current)
+        self.updating = False
+        self.update_rows()
 
-    def cancel(self, *args: t.Any) -> None:
-        self.settings = {
-            key: dict(value)
-            for key, value in self.original_settings.items()
-        }
-        self.save_button.set_sensitive(False)
-        monitor = self.monitors.get(self.current_monitor)
-        if monitor is None:
+    def update_rows(self) -> None:
+        output = self.outputs.get(self.current)
+        if output is None:
             return
+        state = self.states[self.current] | self.changes.get(self.current, {})
 
-        self.update_all(monitor)
+        self.updating = True
+        self.mode.set_items([
+            DropdownItem(
+                mode["id"],
+                f"{mode["size"]["width"]}x{mode["size"]["height"]}"
+                f" @ {round(mode["refreshRate"], 2):g} Hz"
+            )
+            for mode in sorted(
+                output["modes"], reverse=True, key=lambda mode: (
+                    mode["size"]["width"], mode["size"]["height"],
+                    mode["refreshRate"]
+                )
+            )
+        ])
+        self.mirror.set_items([
+            DropdownItem("none", "None"),
+            *(
+                DropdownItem(name, name)
+                for name in self.outputs if name != self.current
+            )
+        ])
+        for row, key in self.keys.items():
+            value = state.get(key)
+            row.set_visible(value is not None)
+            if value is None:
+                continue
+            if isinstance(row, SwitchRow):
+                row.switch_set_active(value in ("enable", "1"))
+            elif isinstance(row, DropdownRow):
+                row.set_current(value)
+            elif isinstance(row, TextRow):
+                if key == "scale":
+                    value = str(round(float(value) * 100))
+                row.entry_update_text(value)
+                toggle_css_class(row.entry_box, "incorrect", False)
+        self.updating = False
+
+    def change(self, key: str, value: str) -> None:
+        if self.updating:
+            return
+        changes = self.changes.setdefault(self.current, {})
+        if self.states[self.current].get(key) == value:
+            changes.pop(key, None)
+        else:
+            changes[key] = value
+        self.save_button.set_sensitive(any(self.changes.values()))
+
+    def on_select_monitor(self, row: DropdownRow, item: DropdownItem) -> None:
+        if not self.updating and item is not None:
+            self.current = item.value
+            self.update_rows()
+
+    def on_switch(self, row: SwitchRow, value: bool) -> None:
+        if row is self.primary:
+            # KScreen moves the others down by itself
+            self.change("priority", "1" if value else "2")
+            return
+        self.change(self.keys[row], on_off(value))
+        if row is self.hdr:
+            self.change("wcg", on_off(value))
+
+    def on_dropdown(self, row: DropdownRow, item: DropdownItem) -> None:
+        if item is not None:
+            self.change(self.keys[row], item.value)
+
+    def on_text(self, row: TextRow, text: str) -> None:
+        correct = self.checks[row](text)
+        toggle_css_class(row.entry_box, "incorrect", not correct)
+        if not correct:
+            return
+        if row is self.scale:
+            # 133% would become 132.5% on its way to KWin, see get_box()
+            text = f"{round(int(text) * 1.2) / 120:g}"
+        self.change(self.keys[row], text.replace(" ", ""))
 
     def save(self, *args: t.Any) -> None:
-        if not self._dialog:
-            self._ref.value = list(self.settings.values())
-            self._dialog = YesNoDialog(self.on_dialog)
-            self._dialog.present()
-            self.set_sensitive(False)
-
-    def sync_finished(self) -> None:
-        self._finished = True
-
-    def update_setting(self, key: str, value: t.Any) -> None:
-        if not self._finished:
+        if self._dialog:
             return
-        if self.current_monitor in self.settings:
-            current = self.settings[self.current_monitor]
-        else:
-            current = {
-                "output": self.current_monitor
-            }
-            self.settings[self.current_monitor] = current
-        current[key] = value
-        self.save_button.set_sensitive(True)
-
-    def get_setting(
-        self,
-        key: str,
-        monitor: MonitorDict | None = None
-    ) -> str | None:
-        if monitor is None:
-            name = self.current_monitor
-        else:
-            name = monitor["name"]
-        value = self.settings.get(name, {}).get(key)
-        return value
-
-    # on_... events
+        self.changes = make_room(self.changes, self.states, self.outputs)
+        asyncio.create_task(run_doctor(*get_arguments(self.changes)))
+        self._dialog = YesNoDialog(self.on_dialog)
+        self._dialog.present()
+        self.set_sensitive(False)
 
     def on_dialog(self, save: bool) -> None:
         if self._dialog is None:
@@ -457,222 +544,32 @@ class MonitorsPage(gtk.Box):
         self._dialog.destroy()
         self._dialog = None
         self.set_sensitive(True)
-        if save:
-            self.sync()
-        else:
-            self._ref.value = list(self.original_settings.values())
+        asyncio.create_task(self.finish(save))
 
-    def on_monitor_enabled(self, row: SwitchRow, value: bool) -> None:
-        self.update_setting("disabled", "1" if not value else "0")
-
-    def on_position(self, row: TextRow, text: str) -> None:
-        if check_position(text):
-            toggle_css_class(row.entry_box, "incorrect", False)
-            self.update_setting("position", text)
-        else:
-            toggle_css_class(row.entry_box, "incorrect", True)
-
-    def on_workspace_group(self, row: TextRow, text: str) -> None:
-        if text == "" or (text.isdigit() and int(text) > 0):
-            toggle_css_class(row.entry_box, "incorrect", False)
-            self.update_setting("workspace_group", text)
-        else:
-            toggle_css_class(row.entry_box, "incorrect", True)
-
-    def on_select_mode(self, row: DropdownRow, item: DropdownItem) -> None:
-        if item is None:
-            return
-        self.custom_mode.set_visible(item.value == "custom")
-        if item.value != "custom":
-            self.update_setting("mode", item.value)
-
-    def on_select_monitor(self, row: DropdownRow, item: DropdownItem) -> None:
-        if item is None:
-            return
-
-        monitor_name = item.value
-        if monitor_name == self.current_monitor:
-            return
-        self.current_monitor = monitor_name
-
-        monitor = self.monitors.get(monitor_name)
-        if monitor is None:
-            return
-
-        self.update_all(monitor)
-
-    def on_scale(self, row: TextRow, value: str) -> None:
-        if not value.isdigit():
-            toggle_css_class(row.entry_box, "incorrect", True)
-            return
-        toggle_css_class(row.entry_box, "incorrect", False)
-
-        self.update_setting("scale", float(value) / 100)
-
-    def on_bitdepth(self, row: TextRow, value: str) -> None:
-        if not value.isdigit():
-            toggle_css_class(row.entry_box, "incorrect", True)
-            return
-        toggle_css_class(row.entry_box, "incorrect", False)
-
-        self.update_setting("bitdepth", value)
-
-    def on_sdr_brightness(self, row: TextRow, value: str) -> None:
-        # Empty value falls back to Hyprland's default (1.0)
-        if not value:
-            toggle_css_class(row.entry_box, "incorrect", False)
-            self.update_setting("sdrbrightness", "")
-            return
-        try:
-            number = float(value)
-        except ValueError:
-            number = 0.0
-        # Hyprland ignores values <= 0, there's no upper limit
-        if not (math.isfinite(number) and number > 0):
-            toggle_css_class(row.entry_box, "incorrect", True)
-            return
-        toggle_css_class(row.entry_box, "incorrect", False)
-        self.update_setting("sdrbrightness", value)
-
-    def on_color_management(
-        self, row: DropdownRow, item: DropdownItem
-    ) -> None:
-        if item is None:
-            return
-        self.update_setting("cm", item.value)
-        self.sdr_brightness.set_visible(
-            item.value in ("hdr", "hdredid")
-        )
-
-    # Handler generators
-
-    def make_text_handler(self, key: str) -> t.Callable[[TextRow, str], None]:
-        def handler(this: MonitorsPage, row: TextRow, text: str) -> None:
-            this.update_setting(key, text)
-        func = types.MethodType(handler, self)
-        setattr(self, f"on_{key}_handler", func)
-        return func
-
-    def make_dropdown_handler(
-        self, key: str
-    ) -> t.Callable[[DropdownRow, DropdownItem], None]:
-        def handler(
-            this: MonitorsPage, row: DropdownRow, item: DropdownItem
-        ) -> None:
-            this.update_setting(key, item.value)
-        func = types.MethodType(handler, self)
-        setattr(self, f"on_{key}_handler", func)
-        return func
-
-    # Update widgets
-
-    def update_all(self, monitor: MonitorDict) -> None:
-        self._finished = False
-        self.update_modes(monitor)
-        self.update_position(monitor)
-        self.update_workspace_group(monitor)
-        self.update_enabled(monitor)
-        self.update_scale(monitor)
-        self.update_color_management(monitor)
-        self.update_sdr_brightness(monitor)
-        self.update_mirror(monitor)
-        self.update_vrr(monitor)
-        self.update_transform(monitor)
-        self.update_bitdepth(monitor)
-        glib.idle_add(self.sync_finished)
-
-    def update_sdr_brightness(self, monitor: MonitorDict) -> None:
-        cm = (
-            self.get_setting("cm", monitor)
-            or monitor["colorManagementPreset"]
-        )
-        is_hdr = cm in ("hdr", "hdredid")
-        self.sdr_brightness.set_visible(is_hdr)
-        brightness = (
-            self.get_setting("sdrbrightness", monitor)
-            or str(monitor["sdrBrightness"])
-        )
-        self.sdr_brightness.entry_update_text(brightness)
-
-    def update_bitdepth(self, monitor: MonitorDict) -> None:
-        bitdepth = self.get_setting("bitdepth", monitor) or ""
-        self.bitdepth.entry_update_text(bitdepth)
-
-    def update_vrr(self, monitor: MonitorDict) -> None:
-        vrr = (
-            self.get_setting("vrr", monitor)
-            or bool_to_digit_str(monitor["vrr"])
-        )
-        self.vrr.set_current(vrr)
-
-    def update_mirror(self, monitor: MonitorDict) -> None:
-        mirror = self.get_setting("mirror", monitor) or monitor["mirrorOf"]
-        self.mirror.entry_update_text(mirror)
-        self.mirror.entry.set_max_width_chars(
-            min(max(map(len, self.monitors.keys())), 15)
-        )
-
-    def update_transform(self, monitor: MonitorDict) -> None:
-        transform = (
-            self.get_setting("transform", monitor)
-            or monitor["transform"]
-        )
-        self.transform.set_current(transform)
-
-    def update_color_management(self, monitor: MonitorDict) -> None:
-        cm = (
-            self.get_setting("cm", monitor)
-            or monitor["colorManagementPreset"]
-        )
-        self.color_management.set_current(cm)
-
-    def update_enabled(self, monitor: MonitorDict) -> None:
-        disabled = self.get_setting("disabled", monitor)
-        if not disabled:
-            self.update_setting("disabled", "0")
-        self.monitor_enabled.switch_set_active((disabled or "0") == "0")
-
-    def update_scale(self, monitor: MonitorDict) -> None:
-        scale = self.get_setting("scale", monitor) or str(monitor["scale"])
-        self.scale.entry_update_text(str(int(float(scale) * 100)))
-
-    def update_position(self, monitor: MonitorDict) -> None:
-        pos = self.get_setting("position", monitor) or "auto"
-        self.position.entry_update_text(pos)
-
-    def update_workspace_group(self, monitor: MonitorDict) -> None:
-        group = self.get_setting("workspace_group", monitor) or ""
-        self.workspace_group.entry_update_text(group)
-
-    def update_modes(self, monitor: MonitorDict) -> None:
-        if not monitor:
-            return
-
-        self.modes_items.clear()
-        for _mode in monitor["availableModes"]:
-            self.modes_items.append(DropdownItem(
-                _mode, _mode
-            ))
-        self.modes_items.append(self._cached_custom)
-        self.mode_selector.set_items(self.modes_items)
-
-        if mode := self.get_setting("mode", monitor):
-            if mode in monitor["availableModes"]:
-                self.mode_selector.set_current(mode)
-            else:
-                self.mode_selector.set_current("custom")
-                self.custom_mode.entry_update_text(mode)
-        elif self.modes_items:
-            self.update_setting("mode", self.modes_items[0].value)
+    async def finish(self, save: bool) -> None:
+        if not save:
+            # Turning one off moves the others up, so they all need their old
+            # number again. In order, because each one pushes the next
+            priorities = sorted(
+                (int(state["priority"]), name)
+                for name, state in self.states.items() if is_on(state)
+            )
+            await run_doctor(
+                *get_arguments({
+                    name: {key: self.states[name][key] for key in changes}
+                    for name, changes in self.changes.items()
+                }),
+                *(
+                    f"output.{name}.priority.{priority}"
+                    for priority, name in priorities
+                )
+            )
+        await self.sync_async()
 
     def destroy(self) -> None:
-        for child in self.children:
-            if isinstance(child, RowTemplate):
-                child.destroy()
-
-        for button, handler_id in self.button_handlers.items():
-            button.disconnect(handler_id)
-
         if self._dialog:
-            self._dialog.destroy()
-            self._dialog = None
+            self.on_dialog(False)
+        for child in self.children:
+            child.destroy()
+        for button, handler in self.button_handlers.items():
+            button.disconnect(handler)

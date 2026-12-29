@@ -1,4 +1,4 @@
-from repository import gtk, pango, gdk_pixbuf, glib, gio
+from repository import gtk, pango, gdk_pixbuf, glib
 from config import APP_CACHE_DIR, Settings, wallpaper_dirs
 from os.path import join
 import os.path as path
@@ -11,7 +11,9 @@ from utils.styles import toggle_css_class
 import threading
 import typing as t
 import weakref
-from src.services.state import set_random_wallpaper, get_all_wallpapers
+from src.services.apps import open_uri
+from src.services.wallpaper import get_all_wallpapers, get_image, get_title
+from src.services.wallpaper import set_random_wallpaper
 from utils.debounce import sync_debounce
 from utils_cy.levenshtein import compute_score
 import src.widget as widget
@@ -35,7 +37,7 @@ def get_thumbnail_path(file_path: str) -> str:
 def generate_thumbnail(f: str) -> None:
     import pyvips
     dest_path = get_thumbnail_path(f)
-    image = pyvips.Image.new_from_file(f, access="sequential")
+    image = pyvips.Image.new_from_file(get_image(f), access="sequential")
 
     width = image.width
     height = image.height
@@ -53,7 +55,11 @@ def generate_thumbnail(f: str) -> None:
 
 def generate_all(file_list: list[str]) -> None:
     for f in file_list:
-        generate_thumbnail(f)
+        try:
+            generate_thumbnail(f)
+        except Exception as e:
+            # One broken picture isn't a reason to skip the others
+            logger.warning("No thumbnail for %s: %s", f, e)
 
 
 def spawn_thumbnail_process(
@@ -123,7 +129,7 @@ class WallpaperCard(gtk.Button):
         super().__init__(
             css_classes=("wallpaper",),
             child=self.box,
-            tooltip_text=path.basename(file),
+            tooltip_text=get_title(file),
             hexpand=True,
             vexpand=True
         )
@@ -135,7 +141,7 @@ class WallpaperCard(gtk.Button):
         )
         self.name = gtk.Label(
             css_classes=("name",),
-            label=path.basename(file),
+            label=get_title(file),
             xalign=0,
             ellipsize=pango.EllipsizeMode.END,
             max_width_chars=16
@@ -150,6 +156,8 @@ class WallpaperCard(gtk.Button):
 
     def load_image(self) -> None:
         thumb_path = get_thumbnail_path(self.path)
+        if not path.exists(thumb_path):
+            return
 
         try:
             pixbuf = gdk_pixbuf.Pixbuf.new_from_file(str(thumb_path))
@@ -285,17 +293,7 @@ class Actions(gtk.Box):
         self.append(self.view_folder_button)
 
     def open_folder(self, *args: t.Any) -> None:
-        try:
-            file = gio.File.new_for_path(wallpaper_dirs[0])
-            uri = file.get_uri()
-            gio.AppInfo.launch_default_for_uri_async(
-                uri,
-                None,
-                None,
-                None
-            )
-        except Exception as e:
-            raise e
+        open_uri(glib.filename_to_uri(wallpaper_dirs[0], None))
 
     def destroy(self) -> None:
         for button, handler in self.button_handlers.items():

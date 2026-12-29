@@ -1,0 +1,147 @@
+[ColorEffects:Disabled]
+Color=<background.rgb>
+ColorAmount=0.5
+ColorEffect=3
+ContrastAmount=0
+ContrastEffect=0
+IntensityAmount=0
+IntensityEffect=0
+
+[ColorEffects:Inactive]
+ChangeSelectionColor=false
+Color=<background.rgb>
+ColorAmount=0
+ColorEffect=0
+ContrastAmount=0
+ContrastEffect=0
+Enable=false
+IntensityAmount=0
+IntensityEffect=0
+
+[Colors:Button]
+BackgroundAlternate=<surfaceContainerHighest.rgb>
+BackgroundNormal=<surfaceContainerHigh.rgb>
+DecorationFocus=<primary.rgb>
+DecorationHover=<primary.rgb>
+ForegroundActive=<primary.rgb>
+ForegroundInactive=<onSurfaceVariant.rgb>
+ForegroundLink=<primary.rgb>
+ForegroundNegative=<error.rgb>
+ForegroundNeutral=<onSurface.mix(#ffb870, 0.8).rgb>
+ForegroundNormal=<onSurface.rgb>
+ForegroundPositive=<onSurface.mix(#8bd18b, 0.8).rgb>
+ForegroundVisited=<tertiary.rgb>
+
+[Colors:Complementary]
+BackgroundAlternate=<surfaceContainer.rgb>
+BackgroundNormal=<surface.rgb>
+DecorationFocus=<primary.rgb>
+DecorationHover=<primary.rgb>
+ForegroundActive=<primary.rgb>
+ForegroundInactive=<onSurfaceVariant.rgb>
+ForegroundLink=<primary.rgb>
+ForegroundNegative=<error.rgb>
+ForegroundNeutral=<onSurface.mix(#ffb870, 0.8).rgb>
+ForegroundNormal=<onSurface.rgb>
+ForegroundPositive=<onSurface.mix(#8bd18b, 0.8).rgb>
+ForegroundVisited=<tertiary.rgb>
+
+[Colors:Header]
+BackgroundAlternate=<surfaceContainer.rgb>
+BackgroundNormal=<background.rgb>
+DecorationFocus=<primary.rgb>
+DecorationHover=<primary.rgb>
+ForegroundActive=<primary.rgb>
+ForegroundInactive=<onSurfaceVariant.rgb>
+ForegroundLink=<primary.rgb>
+ForegroundNegative=<error.rgb>
+ForegroundNeutral=<onSurface.mix(#ffb870, 0.8).rgb>
+ForegroundNormal=<onSurface.rgb>
+ForegroundPositive=<onSurface.mix(#8bd18b, 0.8).rgb>
+ForegroundVisited=<tertiary.rgb>
+
+[Colors:Header][Inactive]
+BackgroundAlternate=<surfaceContainer.rgb>
+BackgroundNormal=<background.rgb>
+DecorationFocus=<primary.rgb>
+DecorationHover=<primary.rgb>
+ForegroundActive=<primary.rgb>
+ForegroundInactive=<onSurfaceVariant.rgb>
+ForegroundLink=<primary.rgb>
+ForegroundNegative=<error.rgb>
+ForegroundNeutral=<onSurface.mix(#ffb870, 0.8).rgb>
+ForegroundNormal=<onSurface.rgb>
+ForegroundPositive=<onSurface.mix(#8bd18b, 0.8).rgb>
+ForegroundVisited=<tertiary.rgb>
+
+[Colors:Selection]
+BackgroundAlternate=<primaryContainer.rgb>
+BackgroundNormal=<primary.rgb>
+DecorationFocus=<primary.rgb>
+DecorationHover=<primary.rgb>
+ForegroundActive=<onPrimary.rgb>
+ForegroundInactive=<onPrimary.rgb>
+ForegroundLink=<onPrimary.rgb>
+ForegroundNegative=<onPrimary.rgb>
+ForegroundNeutral=<onPrimary.rgb>
+ForegroundNormal=<onPrimary.rgb>
+ForegroundPositive=<onPrimary.rgb>
+ForegroundVisited=<onPrimary.rgb>
+
+[Colors:Tooltip]
+BackgroundAlternate=<surfaceContainerHighest.rgb>
+BackgroundNormal=<surfaceContainerHigh.rgb>
+DecorationFocus=<primary.rgb>
+DecorationHover=<primary.rgb>
+ForegroundActive=<primary.rgb>
+ForegroundInactive=<onSurfaceVariant.rgb>
+ForegroundLink=<primary.rgb>
+ForegroundNegative=<error.rgb>
+ForegroundNeutral=<onSurface.mix(#ffb870, 0.8).rgb>
+ForegroundNormal=<onSurface.rgb>
+ForegroundPositive=<onSurface.mix(#8bd18b, 0.8).rgb>
+ForegroundVisited=<tertiary.rgb>
+
+[Colors:View]
+BackgroundAlternate=<surfaceContainer.rgb>
+BackgroundNormal=<surfaceContainerLow.rgb>
+DecorationFocus=<primary.rgb>
+DecorationHover=<primary.rgb>
+ForegroundActive=<primary.rgb>
+ForegroundInactive=<onSurfaceVariant.rgb>
+ForegroundLink=<primary.rgb>
+ForegroundNegative=<error.rgb>
+ForegroundNeutral=<onSurface.mix(#ffb870, 0.8).rgb>
+ForegroundNormal=<onSurface.rgb>
+ForegroundPositive=<onSurface.mix(#8bd18b, 0.8).rgb>
+ForegroundVisited=<tertiary.rgb>
+
+[Colors:Window]
+BackgroundAlternate=<surfaceContainer.rgb>
+BackgroundNormal=<background.rgb>
+DecorationFocus=<primary.rgb>
+DecorationHover=<primary.rgb>
+ForegroundActive=<primary.rgb>
+ForegroundInactive=<onSurfaceVariant.rgb>
+ForegroundLink=<primary.rgb>
+ForegroundNegative=<error.rgb>
+ForegroundNeutral=<onSurface.mix(#ffb870, 0.8).rgb>
+ForegroundNormal=<onBackground.rgb>
+ForegroundPositive=<onSurface.mix(#8bd18b, 0.8).rgb>
+ForegroundVisited=<tertiary.rgb>
+
+[General]
+ColorScheme=PlasmaYou
+Name=PlasmaYou
+shadeSortColumn=true
+
+[KDE]
+contrast=0
+
+[WM]
+activeBackground=<background.rgb>
+activeBlend=<onSurface.rgb>
+activeForeground=<onSurface.rgb>
+inactiveBackground=<background.rgb>
+inactiveBlend=<onSurfaceVariant.rgb>
+inactiveForeground=<onSurfaceVariant.rgb>

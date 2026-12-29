@@ -1,27 +1,22 @@
 from __future__ import annotations
 
+import asyncio
 import signal
 import os
-from repository import gio, glib, gtk, gdk_pixbuf
-from config import ASSETS_DIR
+from repository import gdk, gio, glib, gtk, gdk_pixbuf
 from utils.logger import logger
 from src.services.dbus import dbus_proxy, cache_proxy_properties
 from src.services.dbus import name_owner_changed
+from src.services.dbus import call, on_signal, session_bus
 import typing as t
 from utils.ref import Ref
 from utils.service import Signals, Service
 from utils_cy.helpers import argb_to_rgba
 
 
-WATCHER_XML_PATH = os.path.join(
-    ASSETS_DIR, "dbus", "org.kde.StatusNotifierWatcher.xml"
-)
 BUS_WATCHER = "org.kde.StatusNotifierWatcher"
 PATH_WATCHER = "/StatusNotifierWatcher"
 
-ITEM_XML_PATH = os.path.join(
-    ASSETS_DIR, "dbus", "org.kde.StatusNotifierItem.xml"
-)
 BUS_ITEM = "org.kde.StatusNotifierItem"
 PATH_ITEM = "/StatusNotifierItem"
 
@@ -215,10 +210,11 @@ class StatusNotifierItem(Signals):
         return t.cast(str, self.prop("IconName"))
 
     @property
-    def icon_theme(self) -> gtk.IconTheme | None:
+    def icon_theme(self) -> gtk.IconTheme:
         search_path = self.icon_theme_path
         if not search_path:
-            return None
+            # KDE's own programs only send a name
+            return gtk.IconTheme.get_for_display(gdk.Display.get_default())
         if not self._icon_theme:
             self._icon_theme = gtk.IconTheme()
             self._icon_theme.set_search_path(
@@ -324,22 +320,38 @@ class StatusNotifierItem(Signals):
         cache_proxy_properties(self._conn, self._proxy)
 
 
-class StatusNotifierWatcher:
-    def __init__(self) -> None:
-        self._conn: gio.DBusConnection | None = None
-        self.host_registered = True
+class TrayHost:
+    """KDE keeps the list of the items, we're one of those who show them."""
 
-    def register(self) -> int:
-        return gio.bus_own_name(
-            gio.BusType.SESSION,
-            BUS_WATCHER,
-            gio.BusNameOwnerFlags.NONE,
-            self.on_bus_acquired,
-            None,
-            lambda *_: logger.warning(
-                "Another system tray is running"
-            )
+    def register(self) -> None:
+        self.host = f"org.kde.StatusNotifierHost-{os.getpid()}-1"
+        gio.bus_own_name_on_connection(
+            session_bus, self.host, gio.BusNameOwnerFlags.NONE, None, None
         )
+        name_owner_changed.watch("notify", self.on_name_owner_changed)
+        on_signal(
+            BUS_WATCHER, PATH_WATCHER, BUS_WATCHER,
+            "StatusNotifierItemRegistered", self.create_item
+        )
+        on_signal(
+            BUS_WATCHER, PATH_WATCHER, BUS_WATCHER,
+            "StatusNotifierItemUnregistered", self.on_unregistered
+        )
+        gio.bus_watch_name_on_connection(
+            session_bus, BUS_WATCHER, gio.BusNameWatcherFlags.NONE,
+            lambda *_: asyncio.create_task(self.sync()), None
+        )
+
+    async def sync(self) -> None:
+        await call(
+            BUS_WATCHER, PATH_WATCHER, BUS_WATCHER,
+            "RegisterStatusNotifierHost", "(s)", self.host
+        )
+        for identifier in await call(
+            BUS_WATCHER, PATH_WATCHER, "org.freedesktop.DBus.Properties",
+            "Get", "(ss)", BUS_WATCHER, "RegisteredStatusNotifierItems"
+        ):
+            self.create_item(identifier)
 
     def on_name_owner_changed(
         self,
@@ -347,128 +359,34 @@ class StatusNotifierWatcher:
         old_owner: str,
         new_owner: str
     ) -> None:
-        if name in items.value and new_owner == "":
-            if __debug__:
-                logger.debug("Tray item '%s' disappeared from bus.", name)
-            self.remove_item(items.value[name])
-        elif old_owner in items.value and new_owner == "":
-            if __debug__:
-                logger.debug("Tray item '%s' disappeared from bus.", name)
-            self.remove_item(items.value[old_owner])
-
-    def on_bus_acquired(
-        self, conn: gio.DBusConnection, name: str, user_data: object = None
-    ) -> None:
-        if __debug__:
-            logger.debug("System tray bus acquired")
-
-        name_owner_changed.watch("notify", self.on_name_owner_changed)
-        self._conn = conn
-
-        with open(WATCHER_XML_PATH) as f:
-            watcher_xml = f.read()
-        node_info = gio.DBusNodeInfo.new_for_xml(watcher_xml)
-        self.ifaces = node_info.interfaces
-
-        for interface in self.ifaces:
-            if interface.name == name:
+        if new_owner:
+            return
+        # A program can have more than one, they only differ in the path
+        for item in list(items.value.values()):
+            if item._bus_name in (name, old_owner):
                 if __debug__:
-                    logger.debug("Registering interface '%s'", name)
-                conn.register_object(
-                    PATH_WATCHER,
-                    interface,
-                    self.handle_bus_call
-                )
+                    logger.debug("Tray item '%s' left the bus.", name)
+                self.remove_item(item)
 
-    def add_item(self, item: StatusNotifierItem) -> None:
-        items.value[item._bus_name] = item
-        self.notify_registered_item(item.identifier)
-        return
+    def on_unregistered(self, identifier: str) -> None:
+        for item in list(items.value.values()):
+            if item.identifier == identifier:
+                self.remove_item(item)
 
     def remove_item(self, item: StatusNotifierItem) -> None:
         try:
             item.finalize()
-            items.value.pop(item._bus_name, None)
-            self.notify_unregistered_item(item.identifier)
+            items.value.pop(item.identifier, None)
         except Exception as e:
             logger.warning(
                 "Can't remove tray item with identifier '%s': %s",
                 item.identifier, e
             )
-        return
 
-    def handle_bus_call(
-        self,
-        conn: gio.DBusConnection,
-        sender: str,
-        path: str,
-        interface: str,
-        target: str,
-        params: glib.Variant,
-        invocation: gio.DBusMethodInvocation,
-        user_data: t.Any = None,
-    ) -> None:
-        match target:
-            case "Get":
-                prop_name = params[1] if len(params) >= 1 else None
-                match prop_name:
-                    case "ProtocolVersion":
-                        if __debug__:
-                            logger.debug(
-                                "Asked for ProtocolVersion; Returned 1"
-                            )
-                        invocation.return_value(
-                            glib.Variant("(v)", (glib.Variant("i", 1),))
-                        )
-                    case "IsStatusNotifierHostRegistered":
-                        if __debug__:
-                            logger.debug(
-                                "Asked if host registered; Returned True"
-                            )
-                        invocation.return_value(
-                            glib.Variant("(v)", (glib.Variant("b", True),))
-                        )
-                    case "RegisteredStatusNotifierItems":
-                        if __debug__:
-                            logger.debug("Asked for registered items")
-                        invocation.return_value(
-                            glib.Variant(
-                                "(v)",
-                                (glib.Variant("as", items.value.keys()),)
-                            ),
-                        )
-                    case _:
-                        invocation.return_value(None)
-            case "GetAll":
-                if __debug__:
-                    logger.debug("Asked for all properties")
-                all_properties = {
-                    "ProtocolVersion": glib.Variant("i", 1),
-                    "IsStatusNotifierHostRegistered": glib.Variant("b", True),
-                    "RegisteredStatusNotifierItems": glib.Variant(
-                        "as", items.value.keys()
-                    ),
-                }
-
-                invocation.return_value(
-                    glib.Variant("(a{sv})", (all_properties,))
-                )
-            case "RegisterStatusNotifierItem":
-                self.create_item(
-                    sender, params[0] if len(params) >= 1 else ""
-                )
-                invocation.return_value(None)
-
-        return conn.flush()
-
-    def create_item(self, bus_name: str, bus_path: str) -> None:
-        if (
-            bus_name is None
-            or bus_path is None
-            or not isinstance(bus_name, str)
-            or not isinstance(bus_path, str)
-            or items.value.get(bus_name + bus_path) is not None
-        ):
+    def create_item(self, identifier: str) -> None:
+        bus_name, slash, path = identifier.partition("/")
+        bus_path = slash + path or PATH_ITEM
+        if bus_name + bus_path in items.value:
             return
 
         if __debug__:
@@ -476,30 +394,23 @@ class StatusNotifierWatcher:
                 "Registering tray item: '%s' (%s)",
                 bus_path, bus_name
             )
-        if not bus_path.startswith("/"):
-            bus_path = "/StatusNotifierItem"
-
-        return self.acquire_item_proxy(bus_name, bus_path)
-
-    def acquire_item_proxy(self, bus_name: str, bus_path: str) -> None:
-        return gio.DBusProxy.new_for_bus(
+        gio.DBusProxy.new_for_bus(
             gio.BusType.SESSION,
             gio.DBusProxyFlags.NONE,
-            self.ifaces[0],
+            None,
             bus_name,
             bus_path,
             BUS_ITEM,
             None,
-            lambda *args: self.acquire_item_proxy_finish(
-                bus_name, bus_path, *args
+            lambda *args: self.create_item_finish(
+                bus_name + bus_path, *args
             ),
             None,
         )
 
-    def acquire_item_proxy_finish(
+    def create_item_finish(
         self,
-        bus_name: str,
-        bus_path: str,
+        identifier: str,
         proxy: gio.DBusProxy,
         result: gio.AsyncResult,
         *args: t.Any
@@ -508,50 +419,15 @@ class StatusNotifierWatcher:
         if not proxy:
             return logger.warning(
                 "Can't acquire proxy object for tray item with identifier %s",
-                bus_name + bus_path
+                identifier
             )
 
         item = StatusNotifierItem(proxy)
-
-        self.add_item(item)
-        return
-
-    def emit_bus_signal(
-        self,
-        signal_name: str,
-        params: glib.Variant
-    ) -> None:
-        if not self._conn:
-            return
-        self._conn.emit_signal(
-            None,
-            PATH_WATCHER,
-            BUS_WATCHER,
-            signal_name,
-            params,
-        )
-
-    def notify_registered_item(self, identifier: str) -> None:
-        self.emit_bus_signal(
-            "StatusNotifierItemRegistered",
-            glib.Variant("(s)", (identifier,))
-        )
-        return
-
-    def notify_unregistered_item(self, identifier: str) -> None:
-        self.emit_bus_signal(
-            "StatusNotifierItemUnregistered",
-            glib.Variant("(s)", (identifier,)),
-        )
-        return
+        items.value[item.identifier] = item
 
 
 class TrayService(Service):
     def start(self) -> None:
         if __debug__:
             logger.debug("Starting system_tray dbus")
-        watcher = StatusNotifierWatcher()
-        watcher.register()
-
-    def on_close(self) -> None:
-        pass
+        TrayHost().register()

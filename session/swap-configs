@@ -1,0 +1,100 @@
+#!/bin/sh
+# puts our versions of kde's configs in place ("in") and the normal ones back ("out")
+#
+#   ~/.config           whatever is in use now
+#   plasmayou/ours      ours, while normal plasma runs
+#   plasmayou/normal    the normal ones, while we run
+#
+# files only ever get moved, one at a time, so when it's interrupted the next run finishes the job
+
+config=${XDG_CONFIG_HOME:-$HOME/.config}
+state=${XDG_STATE_HOME:-$HOME/.local/state}
+ours=$config/plasmayou/ours
+normal=$config/plasmayou/normal
+
+files="kwinrc kwinrulesrc kglobalshortcutsrc kdeglobals kscreenlockerrc powerdevilrc kcminputrc kxkbrc
+gtk-3.0/gtk.css gtk-3.0/settings.ini gtk-3.0/colors.css gtk-3.0/window_decorations.css
+gtk-4.0/gtk.css gtk-4.0/settings.ini gtk-4.0/colors.css gtk-4.0/window_decorations.css
+breezerc xsettingsd/xsettingsd.conf state/kglobalshortcutsstaterc kconf_updaterc"
+# ours start as a copy of the normal ones, for the fonts and so on. kconf_updaterc has the updates that are
+# done already, after a new version of plasma both sides need them
+copied="kdeglobals powerdevilrc kcminputrc kxkbrc kconf_updaterc"
+# and these get copied every time. "own input settings" are put on top of that by the shell, except for
+# what kwin only reads when it starts: the keyboard layout stays ours then, and num lock is set here
+input="kcminputrc kxkbrc"
+set_to() {
+    grep -q "\"$1\": $2" "$config/plasmayou/settings.json" 2>/dev/null
+}
+numlock=
+if set_to input.enabled true; then
+    input=kcminputrc
+    if set_to input.numlock_by_default true; then numlock=0; else numlock=1; fi
+fi
+
+has() {
+    [ -e "$1" ] || [ -L "$1" ]
+}
+
+listed() {
+    case " $2 " in *" $1 "*) ;; *) return 1 ;; esac
+}
+
+used() {
+    case $1 in
+        state/*) echo "$state/${1#state/}" ;;
+        *) echo "$config/$1" ;;
+    esac
+}
+
+# a file that isn't there becomes an empty one
+move() {
+    mkdir -p "$(dirname "$2")" || return
+    if has "$1"; then mv -fT "$1" "$2"; else : > "$2"; fi
+}
+
+create() {
+    mkdir -p "$(dirname "$ours/$1")" || return
+    from=/usr/share/plasmayou/$1
+    ! listed "$1" "$copied" || from=$(used "$1")
+    if [ -e "$from" ]; then cp "$from" "$ours/$1.new"; else : > "$ours/$1.new"; fi || return
+    if [ "$1" = kcminputrc ] && [ "$numlock" ]; then
+        kwriteconfig6 --file "$ours/$1.new" --group Keyboard --key NumLock $numlock
+    fi
+    mv -fT "$ours/$1.new" "$ours/$1"
+}
+
+swap_in() {
+    for file in $files; do
+        if ! has "$normal/$file"; then
+            if ! has "$ours/$file" || listed "$file" "$input"; then
+                create "$file" || return
+            fi
+            move "$(used "$file")" "$normal/$file" || return
+        fi
+        ! has "$ours/$file" || move "$ours/$file" "$(used "$file")" || return
+    done
+    has "$normal/gtk-theme" ||
+        gsettings get org.gnome.desktop.interface gtk-theme > "$normal/gtk-theme" 2>/dev/null
+    return 0
+}
+
+swap_out() {
+    [ -d "$normal" ] || return 0
+    for file in $files; do
+        has "$normal/$file" || continue
+        has "$ours/$file" || move "$(used "$file")" "$ours/$file" || return
+        if [ -L "$normal/$file" ] || [ -s "$normal/$file" ]; then
+            move "$normal/$file" "$(used "$file")" || return
+        else
+            rm -f "$normal/$file"
+        fi
+    done
+    # gsettings says it's fine even when it couldn't save anything, then the next run has to do it
+    theme=$(cat "$normal/gtk-theme" 2>/dev/null)
+    [ -z "$theme" ] || gsettings set org.gnome.desktop.interface gtk-theme "$theme" 2>/dev/null
+    [ "$theme" ] && [ "$(gsettings get org.gnome.desktop.interface gtk-theme 2>/dev/null)" != "$theme" ] ||
+        rm -f "$normal/gtk-theme"
+    find "$normal" -type d -empty -delete
+}
+
+"swap_${1:?in or out}"

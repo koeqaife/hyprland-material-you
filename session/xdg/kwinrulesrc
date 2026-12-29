@@ -1,0 +1,14 @@
+[General]
+count=1
+rules=plasmayou
+
+[plasmayou]
+Description=PlasmaYou: no titlebars, and the opacity from its settings
+noborder=true
+noborderrule=2
+opacityactive=100
+opacityactiverule=2
+opacityinactive=100
+opacityinactiverule=2
+types=289
+wmclassmatch=0

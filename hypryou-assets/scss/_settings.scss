@@ -111,7 +111,7 @@ window.settings {
             font-size: 0.825rem;
             font-weight: 300;
             color: $onSurfaceVariant;
-            font-family: "Google Sans Text";
+            font-family: "Google Sans";
         }
 
         &.clickable {
@@ -148,7 +148,7 @@ window.settings {
         label.not-available {
             font-size: 0.825rem;
             color: $onSurfaceVariant;
-            font-family: "Google Sans Text";
+            font-family: "Google Sans";
             font-weight: 300;
         }
     }
@@ -254,7 +254,7 @@ window.settings {
                 border-radius: 50%;
                 background-color: $primary;
                 color: $onPrimary;
-                font-family: "Google Sans Display";
+                font-family: "Google Sans";
                 min-height: 4.5rem;
                 min-width: 4.5rem;
                 margin-right: 0.75rem;
@@ -445,7 +445,7 @@ window.settings {
             color: $onSurface;
             font-size: 1rem;
             font-weight: 400;
-            font-family: "Google Sans Display";
+            font-family: "Google Sans";
         }
     }
 

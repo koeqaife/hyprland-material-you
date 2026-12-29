@@ -17,7 +17,7 @@ import utils.colors
 from utils.styles import apply_css
 from utils.logger import logger, setup_logger
 from src.variables import Globals
-from config import Settings, ASSETS_DIR, makedirs, APP_CACHE_DIR
+from config import Settings, ASSETS_DIR, makedirs, APP_CACHE_DIR, styles_output
 
 from gi.events import GLibEventLoop  # type: ignore[import-untyped]
 import asyncio
@@ -28,19 +28,20 @@ from utils.handler import exit_error, exit_hung
 from utils.service import AsyncService, Service
 
 from src.services.dbus import DBusService
-from src.services.hyprland import HyprlandService
+from src.services.kwin import KWinService
 from src.services.mpris import MprisService
 from src.services.system_tray import TrayService
 from src.services.cli import CliService, is_socket_exists
 from src.services.notifications import NotificationsService
 from src.services.idle_inhibitor import IdleInhibitorService
 from src.services.apps import AppsService
-from src.services.hyprland_config import HyprlandConfigService
+from src.services.kwin_config import KWinConfigService
+from src.services.shortcuts import ShortcutsService
 from src.services.state import StateService
 from src.services.state import save_state, restore_state
 from src.services.upower import UPowerService
-from src.services.idle import ScreenSaverService
-from src.services.login1 import Login1ManagerService
+from src.services.greeter import GreeterService
+from src.services.wallpaper import WallpaperService
 from src.services.backlight import BacklightService
 from src.services.audio import AudioService
 from src.services.clock import ClockService
@@ -57,8 +58,6 @@ from src.modules.sidebar.window import SidebarWindow
 from src.modules.apps_menu import AppsWindow
 from src.modules.players import PlayersWindow
 from src.modules.cliphist import ClipHistoryWindow
-from src.modules.wallpapers import WallpapersWindow
-from src.modules.lockscreen import ScreenLock
 from src.modules.power import PowerMenuWindow
 from src.modules.brightness import BrightnessWindow
 from src.modules.popups import PopupsWindow
@@ -83,16 +82,17 @@ services: tuple[AsyncService | Service, ...] = (
     StateService(),
     DBusService(),
     NetworkService(),
-    HyprlandService(),
-    HyprlandConfigService(),
+    KWinService(),
+    KWinConfigService(),
+    ShortcutsService(),
     NotificationsService(),
     TrayService(),
     MprisService(),
     CliService(),
     AppsService(),
     UPowerService(),
-    Login1ManagerService(),
-    ScreenSaverService(),
+    WallpaperService(),
+    GreeterService(),
     IdleInhibitorService(),
     BacklightService(),
     AudioService(),
@@ -120,21 +120,19 @@ popups_types = (
 windows_types = (
     Bar,
     Notifications,
-    WallpapersWindow,
     PopupsWindow,
 )
 
-type RegisterType = t.Callable[["HyprYou"], type[t.Any] | object]
+type RegisterType = t.Callable[["PlasmaYou"], type[t.Any] | object]
 module_register_types: dict[str, RegisterType] = {
     "wifi_secrets": SecretsDialog.register,
-    "screen_lock": ScreenLock.register,
     "settings_watcher": SettingsWatcher.register,
     "bluetooth_pin": PinDialog.register
 }
 
 
-class HyprYou(gtk.Application):
-    __gtype_name__ = "HyprYou"
+class PlasmaYou(gtk.Application):
+    __gtype_name__ = "PlasmaYou"
 
     def do_activate(self) -> None:
         self.windows: dict[gdk.Monitor, list[gtk.ApplicationWindow]] = {}
@@ -209,8 +207,13 @@ class HyprYou(gtk.Application):
         await self.init_services()
 
         cache_ok = utils.colors.generate_by_settings()
-        if cache_ok:
+        # An old one is better than none until the new colors are there
+        if cache_ok or os.path.isfile(styles_output):
             apply_css()
+        if cache_ok:
+            # The colors are still there, but session/swap-configs brings
+            # the normal cursor and GTK theme at every login
+            utils.colors.update_kde(colors=False)
 
         self.tasks: list[asyncio.Task[t.Any]] = []
         await self.start_services()
@@ -332,7 +335,7 @@ def init() -> None:
     setup_logger(logging.DEBUG if __debug__ else logging.INFO)
     if is_socket_exists():
         logger.critical(
-            "Other HyprYou is running on the same hyprland instance!"
+            "PlasmaYou is already running in this session!"
         )
         exit(1)
 
@@ -354,7 +357,7 @@ def main() -> None:
         logger.debug("Starting app")
     start_watchdog(7.5)
 
-    app = HyprYou(application_id="com.koeqaife.hypryou")
+    app = PlasmaYou(application_id="io.github.speenotpee.PlasmaYou")
     app.run(None)
 
 

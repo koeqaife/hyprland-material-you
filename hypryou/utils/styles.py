@@ -45,7 +45,7 @@ def reload_css() -> None:
     if not hasattr(Globals, "css_provider"):
         return apply_css()
 
-    def on_compile(pid: int, status: int, user_data: None) -> None:
+    def on_compile(*args: t.Any) -> None:
         if __debug__:
             logger.debug("Reloading css")
         Globals.css_provider.load_from_path(styles_output)
@@ -55,12 +55,12 @@ def reload_css() -> None:
 
 
 def generate_scss_variables() -> None:
-    hyprland = Settings().get_view_for("hyprland")
-    decoration = hyprland.get_view_for("decoration")
+    settings = Settings()
     variables = {
-        "hyprlandRounding": f"{decoration.get("rounding")}px",
-        "hyprlandGap": f"{hyprland.get("gaps_out")}px",
-        "layerOpacity": f"{Settings().get("opacity")}"
+        "hyprlandRounding": f"{settings.get("windows.rounding")}px",
+        "hyprlandGap": f"{settings.get("windows.gaps_out")}px",
+        "layerOpacity": f"{settings.get("opacity")}",
+        "layerBlur": str(settings.get("blur.enabled")).lower()
     }
     with open(scss_variables, 'w') as f:
         for key, value in variables.items():
@@ -68,7 +68,7 @@ def generate_scss_variables() -> None:
 
 
 def compile_scss(
-    callback: t.Callable[[int, int, None], None] | None = None
+    callback: t.Callable[..., None] | None = None
 ) -> None:
     import subprocess
 
@@ -85,7 +85,8 @@ def compile_scss(
 
     proc = subprocess.Popen(command)
     if callable(callback):
-        glib.child_watch_add(proc.pid, callback, None)
+        # Popen would wait for it too when nobody keeps the proc
+        glib.child_watch_add(proc.pid, callback, proc)
 
 
 def toggle_css_class(

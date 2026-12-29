@@ -1,9 +1,8 @@
 from utils.styles import toggle_css_class
 from utils.logger import logger
-from repository import gtk, layer_shell
+from repository import gtk, layer_shell, pango
 from src.services.backlight import (
-    BacklightDevice, get_backlight_manager,
-    BacklightDeviceView
+    BacklightDevice, BacklightDeviceView, devices
 )
 import weakref
 import typing as t
@@ -29,9 +28,9 @@ class DeviceItem(gtk.Box):
         )
         self.icon = widget.Icon(self.device.icon)
         self.label = gtk.Label(
-            label=f"Device {number}",
+            label=self.device.label or f"Device {number}",
             css_classes=("label",),
-            tooltip_text=self.device.device,
+            ellipsize=pango.EllipsizeMode.END,
             hexpand=True,
             halign=gtk.Align.START
         )
@@ -112,8 +111,7 @@ class DevicesBox(gtk.ScrolledWindow):
                 lambda: logger.debug("brightness.DevicesBox finalized")
             )
 
-        devices = get_backlight_manager().devices
-        for i, device in enumerate(devices, 1):
+        for i, device in enumerate(devices.value, 1):
             item = DeviceItem(device, i)
             self.items[i] = item
             self.list.append(item)

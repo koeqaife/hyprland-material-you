@@ -1,99 +1,168 @@
-# HyprYou
+# PlasmaYou
 
-> This project is not affiliated with or sponsored by Google.
+> Not affiliated with or sponsored by Google, KDE or the author of HyprYou.
 
-![GitHub commit activity](https://img.shields.io/github/commit-activity/m/koeqaife/hyprland-material-you?style=for-the-badge&labelColor=%23424242&color=%23B2FF59)
-![GitHub repo size](https://img.shields.io/github/repo-size/koeqaife/hyprland-material-you?style=for-the-badge&labelColor=%23424242&color=%2384FFFF)
-![GitHub Repo stars](https://img.shields.io/github/stars/koeqaife/hyprland-material-you?style=for-the-badge&labelColor=%23424242&color=%23B9F6CA)
-![GitHub contributors](https://img.shields.io/github/contributors/koeqaife/hyprland-material-you?style=for-the-badge&labelColor=%23424242&color=%23FFAB40)
-![GitHub License](https://img.shields.io/github/license/koeqaife/hyprland-material-you?style=for-the-badge&labelColor=%23424242&color=%23FF9E80)
+[![Screenshot](assets/screenshot.png "Screenshot")](assets/screenshot.png)
 
-HyprYou (hyprland-material-you v2). It aims to provide a modern, feature-rich, and visually appealing desktop configuration. Here are some key features:
+PlasmaYou is [HyprYou](https://github.com/koeqaife/hyprland-material-you) on KDE Plasma 6. It has the same Material You bar, sidebar, launcher and settings, but they run on KWin instead of Hyprland.
 
-- **Material You Colors**: The project generates colors for your apps based on you wallpapers or settings.
-- **Fluid Animations**: Expect natural and fluid animations throughout the desktop experience.
-- **Design**: The design wherever possible is made by [Material 3 design](https://m3.material.io/)
-- **Settings**: Almost all settings are possible to configure in settings! You don't need to change hyprland.conf unless you need something specific.
-- **Clean home folder**: I made everything so won't have any unnecessary files in home. And from settings you can enable configs for terminals or anything else.
+- **Its own session.** You pick PlasmaYou on the login screen. Normal Plasma keeps its panel, wallpaper, shortcuts and theme.
+- **Colors from your wallpaper** for KDE, Qt and GTK apps. There are [more themes](docs/themes.md) for terminals, Telegram and Discord.
+- **Automatic tiling** with ten workspaces on each monitor.
+- **Animated wallpapers** from Wallpaper Engine, if you have its [KDE plugin](https://github.com/RainyPixel/wallpaper-engine-kde-plugin).
+- **Settings for almost everything:** monitors, input, windows, effects, shortcuts, power and more.
+- **A matching lock screen and login screen.**
 
-## Preview
+## Install
 
-- **Demo video:** [Reddit post](https://www.reddit.com/r/unixporn/comments/1mj2p6x/hyprland_hyprland_material_you_v2_hypryou/)  
-- **Screenshot:** [![Screenshot](assets/screenshot.png "Screenshot")](assets/screenshot.png)
+PlasmaYou needs Plasma 6.8 or newer, and is packaged for Arch Linux. Some of its dependencies are in the AUR, so the easiest way is an AUR helper:
 
-> [!TIP]
-> When you run HyprYou as DE session (from SDDM, Greetd, etc.) it doesn't use `~/.config/hypr/hyprland.conf`  
-> For any custom variables/configs look for `~/.config/hypryou/hyprland.conf`  
-> I made that so you can have different dotfiles on one system  
-> If you don't have Display Manager you can use `hyprland --config /usr/share/hypryou/configs/hyprland/main.conf`
+```sh
+git clone https://github.com/SpeeNotPee/PlasmaYou.git
+cd PlasmaYou
+paru -Bi .    # or: yay -Bi .
+```
 
-> [!NOTE]
-> I'm doing everything by myself and **for free**.  
-> If you want to support me, you can buy me a coffee on [**ko-fi**](https://ko-fi.com/koeqaife).
+Then log out, and pick **PlasmaYou** as the session on the login screen.
 
-> [!NOTE]
-> If you want to talk or to check devlogs go to our Discord server  
-> <https://discord.gg/nCK3sh8mNU>
+On a laptop, closing the lid only locks PlasmaYou and turns the screen off. If yours should sleep then, like it does in normal Plasma, change it in the settings under Power.
 
-## Packages info
+### Update
 
-- `hypryou` - The main package, should be installed before anything else
-- `hypryou-utils` - Replacement of `hypryou-qtutils`, uses gtk4 for hyprland dialogs instead of qt
-- `hypryou-greeter` - Configs for greetd, so it's replacement of SDDM or anything like that. With Material 3 theme.
+PlasmaYou isn't in the AUR, so your AUR helper doesn't update it. Run this in the folder from above:
 
-## How to install (Arch)
+```sh
+git restore PKGBUILD    # the last build wrote its version into it
+git pull
+paru -Bi .
+```
 
-> [!TIP]
-> If you have an error like "cannot resolve dependency" you should install packages that are named there with `yay` or any other AUR helpers.  
-> For very new people to ArchLinux, check this: <https://itsfoss.com/install-yay-arch-linux/>  
-> Also if AUR is down (it happens sometimes) you can check for Chaotic AUR: <https://aur.chaotic.cx/>  
-> And if you have errors like `Config error in file /....` just try using `hyprctl reload`
+If PlasmaYou is running, log out and in again afterwards. The old version keeps running until then.
 
-<details>
-    <summary>Manual installation</summary>
+Two updates of Arch need a rebuild on your side, because these parts only work with the version they were built for:
 
-- Clone repository: `git clone --depth=1 https://github.com/koeqaife/hyprland-material-you.git`
-- Install all dependencies from depends.txt
-- Build Cython code by using `build.sh` in `hypryou/`
-- Then copy `hypryou` to `/usr/lib/hypryou` and copy `hypryou-assets` to `/usr/share/hypryou`
-- Then use `build.sh` in `build`
-- Move `hypryouctl`, `hypryou-start`, `hypryou-crash-dialog` to `/usr/bin`
-- Copy `assets/hypryou.desktop` to `/usr/share/wayland-sessions/`
-- And run it as `HyprYou` from your display manager (Not `Hyprland`!!)
-- Optional:
-  - You can build `hypryou-utils` or `hypryou-greeter` if you want  
-    > By using `makepkg -si` in `greeter` for `hypryou-greeter` or in `hypryou-utils`
+- **KWin:** windows have square corners and no shadows until you run `paru -S --rebuild kwin-effect-rounded-corners`.
+- **A new Python version, like 3.15:** PlasmaYou doesn't start until you run `paru -S --rebuild python-materialyoucolor`, and then `paru -Bi --rebuild .` in the folder from above. Normal Plasma keeps working.
 
-</details>
-<details>
-    <summary>Automatic installation</summary>
+### Login screen
 
-- **Pre-built (AUR):**
-  > The easiest way
-  - Use `yay`, `paru` or any other AUR helper to install it.
-  - To see what packages are available just run `yay -Ss hypryou`
+The matching login screen is optional, and it's a theme for SDDM. Newer installations of Plasma come with Plasma Login Manager instead, which has no themes. `systemctl status display-manager` shows which one you have, and this switches to SDDM at the next start:
 
-- **Pre-built:**
-  - Install needed packages from [releases](https://github.com/koeqaife/hyprland-material-you/releases)
-  - Use `sudo pacman -U <file name>` change `<file name>` to name of the package you downloaded and make sure you're in Downloads folder
-    > Yea some people were trying to use `pacman -U` in home folder so I had to say that
+```sh
+sudo pacman -S --needed sddm
+sudo systemctl disable plasmalogin
+sudo systemctl enable sddm
+```
 
-- **Build manually:**
-  - `hypryou` - Use `makepkg -si`
-  - `hypryou-greeter` - Use `makepkg -si` in `greeter/`
-  - `hypryou-utils` - Use `makepkg -si` in `hypryou-utils/`
+With SDDM, this turns the theme on:
 
-</details>
+```sh
+printf '[Theme]\nCurrent=plasmayou\n' | sudo install -Dm644 /dev/stdin /etc/sddm.conf.d/plasmayou.conf
+sudo systemctl enable --now plasmayou-login.socket
+```
 
-## Thanks to
+If `/etc/sddm.conf` has a `Current=` line too, change it there, because that file wins.
 
-- All people from my discord server
-- All Sponsors (I love y'all!)
-- [Astal](https://github.com/Aylur/astal): For Bluetooth and WirePlumber services
-- [Gtk4LayerShell](https://github.com/wmww/gtk4-layer-shell): For LayerShell
-- [Hyprland](https://github.com/hyprwm/Hyprland): For the best TWM I've ever seen
-- [Shxmz](https://github.com/shxmz): submitted it to AUR
-- Maybe that's it
+The login screen shows the wallpaper and colors of whoever logs in, from the next time they log in to PlasmaYou. It can't look into your home folder, so PlasmaYou sends it a copy through that socket. Other users can't open the copy, but they do see it on the login screen.
 
-## Cool numbers (maybe)
-[![Stargazers over time](https://starchart.cc/koeqaife/hyprland-material-you.svg?variant=adaptive)](https://starchart.cc/koeqaife/hyprland-material-you)
+This brings the old login screen back the next time the computer starts:
+
+```sh
+sudo systemctl disable --now plasmayou-login.socket
+sudo rm -r /etc/sddm.conf.d/plasmayou.conf /var/lib/plasmayou
+```
+
+If you changed `/etc/sddm.conf`, change it back too. And if you had Plasma Login Manager before, this switches back to it:
+
+```sh
+sudo systemctl disable sddm
+sudo systemctl enable plasmalogin
+```
+
+### Uninstall
+
+1. If you use one of the terminal themes, turn it off in the settings. That brings your own config back.
+2. If you use the login screen, bring the old one back like above.
+3. Log in to normal Plasma and run:
+
+```sh
+sudo pacman -Rs plasmayou-git
+```
+
+The `s` also removes what only PlasmaYou needed. One of those is KDE Rounded Corners, which would turn itself on in normal Plasma otherwise. Your PlasmaYou settings stay in `~/.config/plasmayou`.
+
+## Shortcuts
+
+`Meta` is the Windows key. You can change all of these in the settings, and `Meta` + `F1` shows the list.
+
+| Keys | What it does |
+| --- | --- |
+| `Meta` + `Space` | App launcher |
+| `Meta` + `W` | Sidebar |
+| `Meta` + `D` | Settings |
+| `Meta` + `A` | Open windows |
+| `Meta` + `V` | Clipboard history |
+| `Meta` + `.` | Emoji picker |
+| `Meta` + `Z` | Media players |
+| `Meta` + `L` | Lock screen |
+| `Meta` + `Return` / `B` / `E` | Terminal / browser / files |
+| `Meta` + `Q` | Close the window |
+| `Meta` + `F` / `T` / `G` | Fullscreen / floating / stack all windows |
+| `Meta` + arrows | Focus another window |
+| `Meta` + `Shift` + arrows | Resize the window |
+| `Meta` + `1` to `0` | Switch workspace |
+| `Meta` + `Shift` + `1` to `0` | Move the window to a workspace, and follow it |
+| `Meta` + `Ctrl` + `1` to `0` | Move the window to a workspace, and stay |
+| `Meta` + `Shift` + `S` | Screenshot of an area |
+| `Meta` + `Shift` + `W` | Random wallpaper |
+
+You can add shortcuts of your own too. With `%n%` one becomes ten, for the keys `1` to `0`. `%n%` in the command is the number then, and for the `0` it's 10, like with the workspaces.
+
+Your own images go into `~/Pictures/wallpapers`. For scripts, `plasmayouctl help` lists the commands behind the shortcuts. It only works while PlasmaYou is running, and exits with 1 when something went wrong.
+
+With the mouse, the launcher, the clipboard history and the power menu need a double click. The power menu also needs `Enter` twice in a row, as fast as a double click.
+
+## How normal Plasma stays normal
+
+KDE keeps its settings in the same files for every session, so PlasmaYou swaps them. While it runs, your normal versions wait in `~/.config/plasmayou/normal`. They move back when you log out. If you shut down or restart instead, or the computer crashes, they move back the next time you log in to normal Plasma.
+
+This covers KWin, shortcuts, colors, GTK themes, the lock screen, power and input. Monitors, Wi-Fi, autostart and the settings of your apps are shared by both sessions.
+
+KDE Rounded Corners is on by default wherever it's installed. PlasmaYou keeps it off in normal Plasma, unless you have changed its settings there.
+
+If you want to start over with PlasmaYou, delete `~/.config/plasmayou`, but only from normal Plasma. While PlasmaYou runs, your normal settings are in there.
+
+If you edit `~/.config/plasmayou/settings.json` yourself, run `plasmayouctl sync_settings` afterwards, because the next change in the settings replaces the file. With a typo in it, PlasmaYou starts with the default settings until it's fixed, but terminal themes stay on. There's a copy in `settings.json.broken` then.
+
+If your normal settings ever seem to be missing, log out, switch to a console with `Ctrl` + `Alt` + `F3`, log in there and run:
+
+```sh
+/usr/lib/plasmayou/swap-configs out
+```
+
+## Known limits
+
+- Configs from HyprYou and `hyprctl` commands don't work here.
+- Each user can run only one Plasma session at a time.
+- Konsole keeps the colors of its own profile.
+- With three or more monitors, some can end up in another place after you turn them off and on again. You can type the right position into the settings under Monitors.
+- With some pairs of keyboard layouts, KWin can't tell two of the number shortcuts apart, and both do the same. With Czech or Slovak next to most others, `Meta` + `Shift` + `2` to `6` do the same as without `Shift`. With US international or Brazilian next to German, Spanish, Italian or Portuguese, it's `Meta` + `Shift` + `6` and `7`. A few rarer layouts have the same problem. While such a layout is on, the settings give these shortcuts a red outline, so choose other keys for them there.
+
+## Building
+
+`make` builds it and `make check` runs the tests. `sudo make install` installs it without a package, but there's no way to uninstall that, so the package is better. The PKGBUILD lists what has to be there first.
+
+The folders `hypryou` and `hypryou-assets` keep their names, so that changes from HyprYou can be merged.
+
+## Credits
+
+Most of what you see is the work of [koeqaife](https://github.com/koeqaife), who made HyprYou. If you like it, you can [support them on Ko-fi](https://ko-fi.com/koeqaife). Please report problems with PlasmaYou here, not to them.
+
+- [Krohnkite](https://codeberg.org/anametologin/krohnkite) does the tiling.
+- [KDE Rounded Corners](https://github.com/matinlotfali/KDE-Rounded-Corners) does the corners, outlines and shadows.
+- [Astal](https://github.com/Aylur/astal) handles Bluetooth and sound.
+- [gtk4-layer-shell](https://github.com/wmww/gtk4-layer-shell) puts the bar on the edge of the screen.
+
+## License
+
+GPL-3.0, the same as HyprYou. PlasmaYou is a modified version of HyprYou 2.2.8, changed since December 2026. The Google Sans fonts are under the [SIL Open Font License](assets/fonts/OFL.txt).

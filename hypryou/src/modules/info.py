@@ -1,6 +1,7 @@
 from repository import layer_shell, gtk, glib, pango
 from config import get_version, info
 import src.widget as widget
+from src.services.apps import open_uri
 import weakref
 from utils.logger import logger
 from utils.styles import toggle_css_class
@@ -9,11 +10,6 @@ from utils.system import STATIC_SYSTEM_INFO as STATIC
 
 ICON_SIZE = 22
 last_page: str | None = None
-
-
-def open_link(url: str) -> None:
-    import webbrowser
-    webbrowser.open(url)
 
 
 class InfoPage(gtk.Box):
@@ -40,7 +36,10 @@ class InfoPage(gtk.Box):
         )
         self.name = gtk.Label(
             css_classes=("name",),
-            label=f"{info["name"]} by {info["author"]}"
+            label=f"{info["name"]} by {info["author"]}",
+            justify=gtk.Justification.CENTER,
+            wrap=True,
+            max_width_chars=28
         )
         self.version = gtk.Label(
             css_classes=("version",),
@@ -67,17 +66,6 @@ class InfoPage(gtk.Box):
             child=self.github_icon
         )
 
-        self.discord_icon = gtk.Image(
-            icon_name="discord-symbolic",
-            css_classes=("icon",)
-        )
-        self.discord_icon.set_pixel_size(ICON_SIZE)
-        self.discord_button = gtk.Button(
-            css_classes=("discord",),
-            tooltip_text="Discord",
-            child=self.discord_icon
-        )
-
         self.kofi_icon = gtk.Image(
             icon_name="kofi-symbolic",
             css_classes=("icon",)
@@ -85,23 +73,19 @@ class InfoPage(gtk.Box):
         self.kofi_icon.set_pixel_size(ICON_SIZE)
         self.kofi_button = gtk.Button(
             css_classes=("kofi",),
-            tooltip_text="Ko-Fi",
+            tooltip_text="Support the author of HyprYou",
             child=self.kofi_icon
         )
 
         self.buttons_box.append(self.github_button)
-        self.buttons_box.append(self.discord_button)
         self.buttons_box.append(self.kofi_button)
 
         self.handlers = {
             self.github_button: self.github_button.connect(
-                "clicked", lambda *_: open_link(info["github"])
-            ),
-            self.discord_button: self.discord_button.connect(
-                "clicked", lambda *_: open_link(info["discord"])
+                "clicked", lambda *_: open_uri(info["github"])
             ),
             self.kofi_button: self.kofi_button.connect(
-                "clicked", lambda *_: open_link(info["ko-fi"])
+                "clicked", lambda *_: open_uri(info["ko-fi"])
             )
         }
 
@@ -264,7 +248,7 @@ class InfoStack(gtk.Box):
         self.buttons = {
             "info": widget.StackButton(
                 "info", "Info", "info",
-                self.change_page, "HyprYou info"
+                self.change_page, "PlasmaYou info"
             ),
             "system": widget.StackButton(
                 "system", "System", "browse_activity",

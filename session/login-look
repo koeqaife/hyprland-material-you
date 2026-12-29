@@ -1,0 +1,44 @@
+#!/usr/bin/python -I
+"""Takes the look of whoever connects, for the login screen.
+
+It runs as sddm, and nobody else gets into its folder. Who it is comes from the kernel, and only colors and a
+picture get through, so nobody can change someone else's look or make the login screen hang."""
+import fcntl
+import os
+import pwd
+import re
+import socket
+import struct
+import sys
+
+LIMIT = 64 * 1024 * 1024
+STYLE = re.compile(rb"\[General\]\n(\w{1,32}=#?[0-9a-fA-F]{1,8}\n){1,32}")
+# png, jpeg and webp. drawing an svg can take forever
+IMAGE = re.compile(rb"\x89PNG\r\n\x1a\n|\xff\xd8\xff|RIFF.{4}WEBP", re.DOTALL)
+
+
+def main() -> None:
+    data = sys.stdin.buffer.read(LIMIT + 1)
+    style, _, image = data.partition(b"\0")
+    # the size is there because the other side could have died halfway
+    if (
+        not STYLE.fullmatch(style) or not IMAGE.match(image)
+        or b"\nsize=%d\n" % len(image) not in style
+    ):
+        sys.exit("That's no look. The picture has to be a PNG, JPEG or WebP, and all of it below 64 MiB")
+
+    with socket.socket(fileno=os.dup(sys.stdin.fileno())) as peer:
+        _, uid, _ = struct.unpack("3i", peer.getsockopt(
+            socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i")
+        ))
+    folder = os.path.join(os.environ["STATE_DIRECTORY"], pwd.getpwuid(uid).pw_name)
+    os.makedirs(folder, exist_ok=True)
+    fcntl.flock(os.open(folder, os.O_RDONLY), fcntl.LOCK_EX)
+    for name, content in (("style.ini", style), ("wallpaper", image)):
+        path = os.path.join(folder, name)
+        with open(f"{path}.new", "wb") as file:
+            file.write(content)
+        os.replace(f"{path}.new", path)
+
+
+main()

@@ -2,11 +2,8 @@ from repository import layer_shell, gtk, gdk, pango, glib
 import weakref
 import src.widget as widget
 from utils.logger import logger
-from src.services.hyprland import clients, Client
-from src.services.hyprland import acquire_clients, release_clients
-import src.services.hyprland as hyprland
+from src.services.kwin import clients, focus_window, Client
 import typing as t
-import asyncio
 
 
 class ClientItem(gtk.Box):
@@ -62,7 +59,7 @@ class ClientItem(gtk.Box):
     def on_changed(self, *args: t.Any) -> None:
         self.title.set_label(self._item.title)
         self.set_tooltip_text(self._item.title)
-        self.workspace.set_label(str(self._item.workspace_id))
+        self.workspace.set_label(str(self._item.workspace_id or "all"))
 
     def on_click_released(
         self,
@@ -73,11 +70,7 @@ class ClientItem(gtk.Box):
     ) -> None:
         button_number = gesture.get_current_button()
         if button_number == gdk.BUTTON_PRIMARY:
-            asyncio.create_task(
-                hyprland.client.dispatch(
-                    f"focus({{ window = \"address:{self._item.address}\" }})"
-                )
-            )
+            focus_window(self._item)
         elif button_number == gdk.BUTTON_SECONDARY:
             ...
 
@@ -212,23 +205,11 @@ class ClientsWindow(widget.LayerWindow):
             setup_popup=True
         )
         self._child: ClientsBox | None = None
-        self.once_handler = -1
 
         if __debug__:
             weakref.finalize(
                 self, lambda: logger.debug("ClientsWindow finalized")
             )
-
-    def update_visible(self, is_opened: bool) -> None:
-        is_visible = self.get_visible()
-
-        if is_opened and not is_visible:
-            self.once_handler = clients.watch_signal(
-                "synced", lambda *_: self.show(), once=True
-            )
-            acquire_clients()
-        elif not is_opened and is_visible:
-            self.hide()
 
     def on_show(self) -> None:
         if not self._child:
@@ -236,17 +217,7 @@ class ClientsWindow(widget.LayerWindow):
             self.set_child(self._child)
 
     def on_hide(self) -> None:
-        self.remove_handler()
         if self._child:
             self._child.destroy()
-            release_clients()
         self.set_child(None)
         self._child = None
-
-    def remove_handler(self) -> None:
-        if self.once_handler in clients.handlers_signal("synced"):
-            clients.unwatch_signal(self.once_handler)
-
-    def destroy(self) -> None:
-        self.remove_handler()
-        super().destroy()

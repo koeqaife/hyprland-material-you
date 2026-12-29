@@ -1,0 +1,21 @@
+post_install() {
+    echo ':: Pick "PlasmaYou" on the login screen, normal Plasma stays the way it is'
+    echo ':: With SDDM you can have a matching login screen too:'
+    echo '   https://github.com/SpeeNotPee/PlasmaYou#login-screen'
+}
+
+pre_remove() {
+    systemctl --quiet disable --now plasmayou-login.socket 2>/dev/null
+    # whoever had it running when their computer went down still has their normal configs in our folder
+    getent passwd | while IFS=: read -r user _ _ _ _ home _; do
+        [ ! -d "$home/.config/plasmayou/normal" ] ||
+            runuser -u "$user" -- env -i HOME="$home" PATH=/usr/bin \
+                dbus-run-session /usr/lib/plasmayou/swap-configs out < /dev/null
+    done
+}
+
+post_remove() {
+    files=$(grep -ls '^Current=plasmayou$' /etc/sddm.conf /etc/sddm.conf.d/*)
+    [ -z "$files" ] ||
+        echo ':: The login screen is gone too, so take "Current=plasmayou" out of' $files
+}

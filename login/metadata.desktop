@@ -1,0 +1,14 @@
+[SddmGreeterTheme]
+Name=PlasmaYou
+Description=The lock screen of PlasmaYou, for logging in
+Author=SpeeNotPee
+License=GPL-3.0
+Type=sddm-theme
+Version=1.0
+Website=https://github.com/SpeeNotPee/PlasmaYou
+MainScript=Main.qml
+ConfigFile=theme.conf
+TranslationsDirectory=
+Theme-Id=plasmayou
+Theme-API=2.0
+QtVersion=6

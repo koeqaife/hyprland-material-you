@@ -1,5 +1,6 @@
 from utils_cy.helpers import downsample_image_rgb
 import os
+import re
 import hashlib
 from os.path import join
 import typing as t
@@ -9,16 +10,19 @@ import concurrent.futures
 from config import color_templates, ASSETS_DIR, CONFIG_DIR
 from config import config_dir, TEMP_DIR
 from utils.logger import logger
-from repository import gio, glib
+from repository import glib
 from config import Settings
 from pathlib import Path
+from utils.service import Signals
 from utils.styles import reload_css
+from src.services.dbus import notify_config
+from src.services.wallpaper import get_image
 if t.TYPE_CHECKING:
     import subprocess
 
 from .templates import generate_templates
 from .schemes import ColorScheme, SchemeName, scheme_from_name
-from .cache import save_scheme, load_scheme
+from .cache import is_older_than, save_scheme, load_scheme
 
 executor: concurrent.futures.ProcessPoolExecutor | None = None
 
@@ -31,6 +35,14 @@ GTK4_PATH = join(CONFIG_DIR, "gtk-4.0")
 
 gtk3_css = join(color_templates, "compiled", "gtk-3.0.css")
 gtk4_css = join(color_templates, "compiled", "gtk-4.0.css")
+
+KDE_SCHEME = "PlasmaYou"
+KDE_SCHEME_PATH = join(
+    glib.get_user_data_dir(), "color-schemes", f"{KDE_SCHEME}.colors"
+)
+
+# "changed", when everything of ours has the new colors
+colors_signals = Signals()
 
 task_lock = threading.Lock()
 regenerate_pending = False
@@ -69,7 +81,7 @@ def process_image(
     from materialyoucolor.quantize import QuantizeCelebi  # type: ignore
     from materialyoucolor.score.score import Score  # type: ignore
 
-    pixel_array = downsample_image_rgb(image_path, quality)
+    pixel_array = downsample_image_rgb(get_image(image_path), quality)
 
     result = QuantizeCelebi(pixel_array, num_colors)
 
@@ -80,23 +92,94 @@ def process_image(
     return color
 
 
-def update_settings() -> None:
+def read_normal(file: str, group: str, key: str, default: str) -> str:
+    """What normal Plasma has there"""
+    import subprocess
+    return subprocess.run(
+        [
+            "kreadconfig6", "--file", file, "--group", group, "--key", key,
+            "--default", default
+        ],
+        env=os.environ | {"XDG_CONFIG_HOME": join(config_dir, "normal")},
+        capture_output=True, text=True
+    ).stdout.strip()
+
+
+def update_kde(colors: bool = True, emptied: str = "") -> None:
+    """The color scheme, icons and cursor, KDE passes them on to GTK. When
+    somebody emptied one of the settings it goes back to the normal one"""
+    import shutil
+    import subprocess
     settings = Settings()
-    gsettings = gio.Settings.new("org.gnome.desktop.interface")
-    dark_mode = settings.get("appearance.dark_mode")
+    commands: list[list[str]] = []
 
+    if colors and settings.get("themes.kde"):
+        os.makedirs(os.path.dirname(KDE_SCHEME_PATH), exist_ok=True)
+        shutil.copy(join(color_templates, "kde.colors"), KDE_SCHEME_PATH)
+        write = ["kwriteconfig6", "--file", "kdeglobals", "--group"]
+        commands += [
+            # An accent color would be painted over the scheme, and it's
+            # not applied again as long as the name is the same
+            [*write, "General", "--key", "AccentColor", "--delete"],
+            [*write, "General", "--key", "accentColorFromWallpaper", "false"],
+            [*write, "General", "--key", "ColorScheme", ""],
+            # Day and night themes would replace it too
+            [*write, "KDE", "--key", "AutomaticLookAndFeel", "false"],
+            ["plasma-apply-colorscheme", KDE_SCHEME]
+        ]
+    mode = "dark" if settings.get("appearance.dark_mode") else "light"
+    icons = settings.get(f"icons.{mode}")
+    cursor = settings.get("cursor.name")
+    size = str(settings.get("cursor.size"))
+    if not icons and (
+        emptied.startswith("icons.")
+        # Those would stay when the mode changes
+        or settings.get("icons.light") or settings.get("icons.dark")
+    ):
+        icons = read_normal("kdeglobals", "Icons", "Theme", "breeze")
+    if not cursor and emptied == "cursor.name":
+        mouse = "kcminputrc", "Mouse"
+        cursor = read_normal(*mouse, "cursorTheme", "breeze_cursors")
+        size = read_normal(*mouse, "cursorSize", "24")
+    if icons:
+        commands.append(["/usr/lib/plasma-changeicons", icons])
+    if cursor:
+        # plasma-apply-cursortheme has a --size, and ignores it
+        write = [
+            "kwriteconfig6", "--file", "kcminputrc", "--group", "Mouse",
+            "--key"
+        ]
+        commands += [
+            [*write, "cursorTheme", cursor],
+            [*write, "cursorSize", size],
+            [
+                "busctl", "--user", "emit", "/KGlobalSettings",
+                "org.kde.KGlobalSettings", "notifyChange", "ii", "5", "0"
+            ],
+            ["/usr/lib/plasma-setup-xwayland"]
+        ]
     if settings.get("themes.gtk3") or settings.get("themes.gtk4"):
-        if not dark_mode:
-            gsettings.set_string("gtk-theme", "adw-gtk3")
-        else:
-            gsettings.set_string("gtk-theme", "adw-gtk3-dark")
+        commands.append([
+            "busctl", "--user", "call", "org.kde.GtkConfig", "/GtkConfig",
+            "org.kde.GtkConfig", "setGtkTheme", "s",
+            "adw-gtk3-dark" if mode == "dark" else "adw-gtk3"
+        ])
 
-    if not dark_mode:
-        gsettings.set_string("color-scheme", "prefer-light")
-        gsettings.set_string("icon-theme", settings.get("icons.light"))
-    else:
-        gsettings.set_string("color-scheme", "prefer-dark")
-        gsettings.set_string("icon-theme", settings.get("icons.dark"))
+    def run() -> None:
+        for command in commands:
+            result = subprocess.run(
+                command, capture_output=True, text=True
+            )
+            if result.returncode:
+                logger.warning(
+                    "%s failed: %s", command[0], result.stderr.strip()
+                )
+        if cursor:
+            notify_config("kcminputrc", [
+                ("Mouse", "cursorTheme"), ("Mouse", "cursorSize")
+            ])
+
+    threading.Thread(target=run, daemon=True).start()
 
 
 @t.overload
@@ -274,23 +357,12 @@ def update_gtk4() -> None:
     update_gtk("themes.gtk4", gtk4_css, GTK4_PATH)
 
 
-def reload_hyprland() -> None:
-    import asyncio
-    import src.services.hyprland as hyprland
-    try:
-        asyncio.create_task(hyprland.client.raw("reload"))
-    except Exception as e:
-        logger.warning("Couldn't reload hyprland: %s", e)
-
-
 def default_on_complete() -> None:
     reload_css()
-    update_settings()
+    update_kde()
     update_gtk3()
     update_gtk4()
-    # colors-hyprland.lua is only read on reload, and the reload that
-    # follows a settings change runs before the colors are generated
-    reload_hyprland()
+    colors_signals.notify("changed")
 
 
 def generate_colors(
@@ -320,7 +392,8 @@ def generate_colors(
         global regenerate_pending
         if regenerate_pending:
             regenerate_pending = False
-            glib.idle_add(lambda: generate_by_settings() and False)
+            # The colors can be the same, it's about a theme then
+            glib.idle_add(lambda: generate_by_settings(force=True) and False)
 
     if task_lock.acquire(blocking=False):
         executor = concurrent.futures.ProcessPoolExecutor(max_workers=1)
@@ -356,9 +429,13 @@ def generate_by_settings(
 
     scheme = load_scheme()
     color = str(settings.get("color")).lstrip("#")
+    if not re.fullmatch("[0-9a-fA-F]{6}", color):
+        color = ""
     if scheme.is_dark != dark_mode:
         force = True
     if scheme.scheme_name != scheme_name:
+        force = True
+    if is_older_than(TEMPLATES_DIR):
         force = True
 
     if color:

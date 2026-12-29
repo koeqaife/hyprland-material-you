@@ -4,12 +4,10 @@ venv/
 
 *.pyd
 *.so
-
-*/build/
--build/
+/build/plasmayouctl
+/hypryou/utils_cy/*.c
 
 *.pkg.tar.zst
 /src/
-!*/src/
 /pkg/
-/hyprland-material-you/
+/plasmayou/

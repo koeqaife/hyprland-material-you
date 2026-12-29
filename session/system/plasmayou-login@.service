@@ -1,0 +1,18 @@
+[Unit]
+Description=Takes the look of a PlasmaYou user for the login screen
+CollectMode=inactive-or-failed
+
+[Service]
+User=sddm
+ExecStart=/usr/lib/plasmayou/login-look
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+StateDirectory=plasmayou
+StateDirectoryMode=0700
+RuntimeMaxSec=20
+MemoryMax=256M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes

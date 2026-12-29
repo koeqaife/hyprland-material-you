@@ -1,7 +1,8 @@
 import os
 import re
 from os.path import join
-from config import Settings
+from config import Settings, default_settings
+from utils.logger import logger
 
 from .schemes import ColorScheme
 from .helpers import IntFloat, hex_to_rgb
@@ -19,6 +20,9 @@ additional = {
 def get_file_list(folder_path: str) -> list[str]:
     file_list: list[str] = []
     for file in os.listdir(folder_path):
+        # Editors put their swap files next to it
+        if file.startswith("."):
+            continue
         if os.path.isfile(join(folder_path, file)):
             file_list.append(join(folder_path, file))
     return file_list
@@ -177,7 +181,6 @@ class TemplateFormatter:
             if start_index == -1:
                 continue
 
-            result.append(text[last_end:start_index])
             value = None
 
             if tag_type == 'var' and key in self.vars:
@@ -186,8 +189,12 @@ class TemplateFormatter:
                 value = f"Post action: {key}"
                 actions.append(f"{key}.{transformations_str}")
             elif tag_type == "settings":
-                settings_key = f"{key}.{transformations_str}"
-                if settings.get(settings_key):
+                settings_key = f"{key}.{transformations_str}".rstrip(".")
+                if settings_key not in default_settings:
+                    logger.warning("There's no setting %s", settings_key)
+                elif settings.get(settings_key) or settings.broken:
+                    # The worker reads settings.json itself, so after a typo
+                    # it can't know which ones are on
                     value = "Enabled by settings"
                 else:
                     value = "Disabled by settings"
@@ -201,6 +208,7 @@ class TemplateFormatter:
                         transformations_str
                     )
                     value = self.apply_transformations(value, transformations)
+                result.append(text[last_end:start_index])
                 result.append(value)
                 last_end = start_index + len(full_match)
 
@@ -235,8 +243,10 @@ def generate_templates(
     file_list = get_file_list(folder)
 
     for file_path in file_list:
-        with open(file_path) as f:
-            template = f.read()
+        name = os.path.basename(file_path)
+        if name == "colors.json" or name in ready_templates:
+            logger.warning("Skipping %s, that name is taken", file_path)
+            continue
         formatter = TemplateFormatter(
             scheme,
             {
@@ -246,8 +256,14 @@ def generate_templates(
             },
             allowed_actions
         )
-        template, _actions = formatter.format(template)
-        new_path = join(output_folder, os.path.basename(file_path))
+        try:
+            with open(file_path) as f:
+                template, _actions = formatter.format(f.read())
+        except Exception as e:
+            # The user makes some of these, and the others still have to work
+            logger.warning("Skipping the template %s", file_path, exc_info=e)
+            continue
+        new_path = join(output_folder, name)
         with open(new_path, 'w') as f:
             f.write(template)
         if _actions:

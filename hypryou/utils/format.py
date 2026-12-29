@@ -1,20 +1,8 @@
-import re
 import datetime
 
 __all__ = [
-    "get_formatted_date", "get_formatted_time",
-    "get_layout_tag"
+    "get_formatted_date", "get_formatted_time"
 ]
-
-
-def get_layout_tag(layout: str) -> str:
-    match = re.search(r'\(([^)]+)\)', layout)
-    if match:
-        region = match.group(1).strip()
-        return region[:2].lower()
-    else:
-        lang = layout.strip().split()[0]
-        return lang[:2].lower()
 
 
 def get_formatted_date(date: datetime.datetime) -> str:

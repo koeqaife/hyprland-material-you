@@ -34,12 +34,12 @@ class AppsPage(gtk.ScrolledWindow):
             ),
             SettingsTextRow(
                 "Editor",
-                "Editor to use for opening files",
+                "What \"plasmayouctl apps editor\" opens",
                 "apps.editor"
             ),
             SettingsTextRow(
                 "Files",
-                "File manager to use for opening files",
+                "File manager to open when pressing keybind",
                 "apps.files"
             ),
             SettingsTextRow(
@@ -48,7 +48,8 @@ class AppsPage(gtk.ScrolledWindow):
                 "apps.terminal"
             ),
             Hint(
-                "It is recommended to restart the session"
+                "These are for the shortcuts. What opens a link or a file is "
+                "up to KDE's System Settings"
             )
         )
         for child in self.box_children:

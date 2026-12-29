@@ -35,5 +35,10 @@ $layerBorderColor: color.mix($outline, $background, 15%);
         $opacity: $layerOpacity * math.pow((1 - $layerDecay), $layer - 1);
 
         background-color: rgba($color, $opacity);
+
+        @if $layerBlur and $layer == 1 {
+            // nothing of ours is behind it, so gtk asks kwin to blur it. but only from 10px on
+            backdrop-filter: blur(10px);
+        }
     }
 }

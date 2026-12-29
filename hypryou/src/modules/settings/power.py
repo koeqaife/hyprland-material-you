@@ -1,8 +1,16 @@
+import typing as t
 from repository import gtk
 from src.modules.settings.base import SettingsDropdownRow, DropdownItem
 from src.modules.settings.base import SettingsTextRow
 from src.modules.settings.base import Category
 from src.modules.settings.base import Hint
+
+# With just a few seconds nobody could get back here to change it
+seconds_kwargs: t.Any = {
+    "test_text": lambda v: v == "0" or v.isdecimal() and int(v) >= 10,
+    "transform2_fn": lambda v: int(v),
+    "max_length": 4
+}
 
 
 class PowerPage(gtk.ScrolledWindow):
@@ -22,7 +30,7 @@ class PowerPage(gtk.ScrolledWindow):
             Category("Laptop lid"),
             SettingsDropdownRow(
                 "Laptop lid action",
-                "What to do when lid closed",
+                "What to do when it closes, unless there's another monitor",
                 "lid_action",
                 items=[
                     DropdownItem("", "Nothing"),
@@ -37,25 +45,19 @@ class PowerPage(gtk.ScrolledWindow):
                 "Lock",
                 "Lock screen after inactivity (sec)",
                 "idle.ac.lock",
-                test_text=lambda v: v.isdigit(),
-                transform2_fn=lambda v: int(v),
-                max_length=4
+                **seconds_kwargs
             ),
             SettingsTextRow(
                 "Turn off screen",
                 "Turn off display after inactivity (sec)",
                 "idle.ac.dpms",
-                test_text=lambda v: v.isdigit(),
-                transform2_fn=lambda v: int(v),
-                max_length=4
+                **seconds_kwargs
             ),
             SettingsTextRow(
                 "Sleep",
                 "Sleep after inactivity (sec)",
                 "idle.ac.sleep",
-                test_text=lambda v: v.isdigit(),
-                transform2_fn=lambda v: int(v),
-                max_length=4
+                **seconds_kwargs
             ),
 
             Category("Battery"),
@@ -63,29 +65,24 @@ class PowerPage(gtk.ScrolledWindow):
                 "Lock",
                 "Lock screen on battery after inactivity (sec)",
                 "idle.battery.lock",
-                test_text=lambda v: v.isdigit(),
-                transform2_fn=lambda v: int(v),
-                max_length=4
+                **seconds_kwargs
             ),
             SettingsTextRow(
                 "Turn off screen",
                 "Turn off display on battery after inactivity (sec)",
                 "idle.battery.dpms",
-                test_text=lambda v: v.isdigit(),
-                transform2_fn=lambda v: int(v),
-                max_length=4
+                **seconds_kwargs
             ),
             SettingsTextRow(
                 "Sleep",
                 "Sleep on battery after inactivity (sec)",
                 "idle.battery.sleep",
-                test_text=lambda v: v.isdigit(),
-                transform2_fn=lambda v: int(v),
-                max_length=4
+                **seconds_kwargs
             ),
             Hint(
                 "Timers are cumulative.\n" +
-                "Example: Sleep = Lock + Screen off + Sleep"
+                "Example: Sleep = Lock + Screen off + Sleep\n" +
+                "0 turns one off, otherwise it's at least 10"
             )
         )
         for child in self.box_children:
