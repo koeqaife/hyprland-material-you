@@ -4,7 +4,7 @@ from src.services.keybinds import key_binds
 from src.services.kwin import layout_index
 from src.services.shortcuts import keybind_overrides, KeybindOverridesRaw
 from src.services.shortcuts import Shortcut, get_binds, parse_key, resolve
-from src.services.shortcuts import to_name
+from src.services.shortcuts import TILER, to_name
 from dataclasses import replace
 import re
 import typing as t
@@ -444,7 +444,9 @@ class KeybindsPage(gtk.Box):
 
         self.settings_handlers = [
             Settings().watch(key, self.validate, False)
-            for key in ("custom_keybinds", "disabled_keybinds")
+            for key in (
+                "custom_keybinds", "disabled_keybinds", "windows.tiling"
+            )
         ]
         self.overrides_handler = keybind_overrides.watch(self.validate)
         # The layouts decide what a key types, and with that who has it
@@ -475,8 +477,12 @@ class KeybindsPage(gtk.Box):
             ))
             if owner is not shortcut
         }
+        tiling = Settings().get("windows.tiling")
         for child in self.box_children:
             if isinstance(child, KeybindRow):
+                child.set_sensitive(
+                    tiling or not child.keybind.action.startswith(TILER)
+                )
                 mark_bind(
                     child.bind_entry, owners.get(child.keybind.id),
                     child.numbers

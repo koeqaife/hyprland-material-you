@@ -8,7 +8,7 @@ PlasmaYou is [HyprYou](https://github.com/koeqaife/hyprland-material-you) on KDE
 
 - **Its own session.** You pick PlasmaYou on the login screen. Normal Plasma keeps its panel, wallpaper, shortcuts and theme.
 - **Colors from your wallpaper** for KDE, Qt and GTK apps. There are [more themes](docs/themes.md) for terminals, Telegram and Discord.
-- **Automatic tiling** with ten workspaces on each monitor.
+- **Automatic tiling** with ten workspaces on each monitor. Turn it off in the settings under Windows, and you have normal windows with titlebars.
 - **Animated wallpapers** from Wallpaper Engine, if you have its [KDE plugin](https://github.com/RainyPixel/wallpaper-engine-kde-plugin).
 - **Settings for almost everything:** monitors, input, windows, effects, shortcuts, power and more.
 - **A matching lock screen and login screen.**

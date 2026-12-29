@@ -31,7 +31,6 @@ ignoreClass=[python3.],waybar,mako,wofi,rofi,fuzzel,swaync,ags,quickshell
 noTileBorder=true
 
 [Windows]
-BorderlessMaximizedWindows=true
 ElectricBorderMaximize=false
 ElectricBorderTiling=false
 FocusStealingPreventionLevel=0

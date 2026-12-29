@@ -3,9 +3,9 @@ count=1
 rules=plasmayou
 
 [plasmayou]
-Description=PlasmaYou: no titlebars, and the opacity from its settings
-noborder=true
-noborderrule=2
+Description=PlasmaYou: no titlebars while it tiles, and the opacity from its settings
+decorationpolicy=none
+decorationpolicyrule=2
 opacityactive=100
 opacityactiverule=2
 opacityinactive=100

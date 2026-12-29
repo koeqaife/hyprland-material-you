@@ -24,6 +24,8 @@ SET_PRESENT, NO_AUTOLOADING = 2, 4
 GIVEN_FILE = join(APP_CACHE_DIR, "given_keys.json")
 # These don't need the client, everything else can have a ~ or a && in it
 OWN_COMMAND = re.compile(r"plasmayouctl ([\w -]+)")
+# These do nothing while tiling is off
+TILER = "kwin:Krohnkite"
 
 type Action = tuple[str, str]  # component, name
 type KeybindOverridesRaw = list[dict[str, list[str] | str]]
@@ -248,6 +250,8 @@ def get_binds(
             bind.description or bind.action,
             bind.category
         ))
+    if not Settings().get("windows.tiling"):
+        binds = [bind for bind in binds if not bind.action.startswith(TILER)]
     return binds
 
 
@@ -433,7 +437,8 @@ class ShortcutsService(Service):
     def start(self) -> None:
         settings = Settings()
         for key in (
-            "keybinds_overrides", "disabled_keybinds", "custom_keybinds"
+            "keybinds_overrides", "disabled_keybinds", "custom_keybinds",
+            "windows.tiling"
         ):
             settings.watch(key, update, False)
         layout_index.watch(on_layout_changed)

@@ -280,7 +280,7 @@ class SettingsBox(gtk.Box):
         )
         self.stack.add_named(self.default_page, "default")
         self.sidebar.append(self.settings_title)
-        self.view.append(self.title_box)
+        self.view.append(gtk.WindowHandle(child=self.title_box))
         self.view.append(self.stack)
         self.append(self.sidebar_scrollable)
         self.append(self.view)

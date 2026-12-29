@@ -43,6 +43,7 @@ def get_shadow_color() -> str:
 def kwin_entries() -> dict[Entry, Value]:
     settings = Settings()
     windows = settings.get_view_for("windows")
+    tiling = windows.get("tiling")
     snap = windows.get("snap.enabled")
     gaps_out = windows.get("gaps_out")
     rounding = windows.get("rounding")
@@ -59,13 +60,16 @@ def kwin_entries() -> dict[Entry, Value]:
             "FocusPolicy": windows.get("focus"),
             "NextFocusPrefersMouse": windows.get("focus_under_mouse"),
             "WindowSnapZone": windows.get("snap.window_gap") if snap else 0,
-            "BorderSnapZone": windows.get("snap.monitor_gap") if snap else 0
+            "BorderSnapZone": windows.get("snap.monitor_gap") if snap else 0,
+            # Dragging a window to the edge, the tiler does that itself
+            "ElectricBorderMaximize": not tiling,
+            "ElectricBorderTiling": not tiling
         },
         "Wayland": {
             "EnablePrimarySelection": windows.get("middle_click_paste")
         },
         "Plugins": {
-            "krohnkiteEnabled": windows.get("tiling"),
+            "krohnkiteEnabled": tiling,
             "blurEnabled": settings.get("blur.enabled"),
             "kwin4_effect_shapecornersEnabled": bool(
                 rounding or border or shadow_alpha
@@ -123,6 +127,12 @@ def kwin_entries() -> dict[Entry, Value]:
         entries["kwinrulesrc", "plasmayou", f"opacity{state}"] = round(
             settings.get(f"opacity.{state}") * 100
         )
+    # Without a rule the open windows would stay the way they are.
+    # shortcut: it's forced, so the titlebar of a single window can't be
+    # turned off, make KWin forget the rule when somebody wants that
+    entries["kwinrulesrc", "plasmayou", "decorationpolicy"] = (
+        "none" if tiling else "client-preference"
+    )
     return entries
 
 

@@ -24,7 +24,8 @@ class WindowsPage(gtk.ScrolledWindow):
             Category("Tiling"),
             SettingsBoolRow(
                 "Enabled",
-                "Windows share the screen instead of covering each other",
+                "Windows share the screen. Turn it off for normal ones that "
+                "you can move around, with titlebars",
                 "windows.tiling"
             ),
             SettingsDropdownRow(
@@ -45,6 +46,7 @@ class WindowsPage(gtk.ScrolledWindow):
                 "Gaps In",
                 "Gaps between windows",
                 "windows.gaps_in",
+                depends_on={"windows.tiling"},
                 max_width_chars=3,
                 **int_kwargs
             ),
@@ -52,6 +54,7 @@ class WindowsPage(gtk.ScrolledWindow):
                 "Gaps Out",
                 "Gaps between window and monitor edge",
                 "windows.gaps_out",
+                depends_on={"windows.tiling"},
                 max_width_chars=3,
                 **int_kwargs
             ),
