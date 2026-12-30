@@ -1,5 +1,5 @@
 """Runs plasmayou-session with stand-ins for Plasma. It has to pass a stop on,
-and the configs may only go back once KWin is gone."""
+and the configs may only be swapped while nobody could save something."""
 import os
 import subprocess
 import sys
@@ -35,11 +35,15 @@ sys.exit(not (there and time.time() < float(open("ROOT/kwin").read())))
     "swap": """#!/bin/sh
 pgrep && kwin=there || kwin=gone
 echo "$1, kwin $kwin" >> ROOT/log
+""",
+    "env.sh": "echo waited >> ROOT/log\n",
+    "systemctl": """#!/bin/sh
+[ -z "$SLOW_APP" ] || echo "12 app-slow.service stop running"
 """
 }
 
 
-def run(logout: bool) -> None:
+def run(logout: bool, slow_app: bool = False) -> None:
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
         for name, text in TOOLS.items():
@@ -50,7 +54,8 @@ def run(logout: bool) -> None:
         for old, new in (
             ("/usr/lib/plasma-dbus-run-session-if-needed ", ""),
             ("/usr/bin/startplasma-wayland", f"{root}/startplasma"),
-            ("/usr/lib/plasmayou/swap-configs", f"{root}/swap")
+            ("/usr/lib/plasmayou/swap-configs", f"{root}/swap"),
+            ("/etc/xdg/plasma-workspace/env/plasmayou.sh", f"{root}/env.sh")
         ):
             assert old in script, old
             script = script.replace(old, new)
@@ -59,7 +64,8 @@ def run(logout: bool) -> None:
             ["sh", "-c", script], stdin=subprocess.PIPE, text=True,
             env=os.environ | {
                 "PATH": f"{root}:{os.environ["PATH"]}",
-                "LOGOUT": "yes" if logout else ""
+                "LOGOUT": "yes" if logout else "",
+                "SLOW_APP": "yes" if slow_app else ""
             }
         )
         assert session.stdin
@@ -71,11 +77,13 @@ def run(logout: bool) -> None:
                 time.sleep(0.1)
             session.terminate()
         assert session.wait(10) == 3
+        # With a slow app env.sh does the last step at the next login
         assert log.read_text().splitlines() == [
-            "in, kwin gone", "plasma hi True", "out, kwin gone"
-        ], log.read_text()
+            "waited", "in, kwin gone", "plasma hi True", "out, kwin gone"
+        ][:3 if slow_app else 4], log.read_text()
 
 
 run(logout=True)
 run(logout=False)
-print("plasmayou-session: the configs go back when kwin is gone")
+run(logout=True, slow_app=True)
+print("plasmayou-session: the configs go back when kwin and the apps are gone")

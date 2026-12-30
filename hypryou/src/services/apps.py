@@ -26,6 +26,10 @@ def launch(command: str) -> None:
         [
             "systemd-run", "--user", "--quiet", "--collect",
             "--slice=app.slice", "--property=ExitType=cgroup",
+            # Like systemd does it for the apps KDE starts. They end with the
+            # session, and in time for the next one
+            "--property=PartOf=graphical-session.target",
+            "--property=TimeoutStopSec=10",
             # sh has to see the $ itself
             "--expand-environment=no",
             "sh", "-c", command

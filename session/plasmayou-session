@@ -1,11 +1,15 @@
 #!/bin/sh
 # plasma, but with our configs in place of the normal ones
+export PLASMAYOU_SESSION=1
+# waits for the last session, its apps could still save something
+hook=/etc/xdg/plasma-workspace/env/plasmayou.sh
+[ ! -r "$hook" ] || . "$hook"
+
 if pgrep -x -u "$(id -u)" kwin_wayland > /dev/null; then
     echo "you're already logged in, and two plasmas would fight over the configs" >&2
     exit 1
 fi
 
-export PLASMAYOU_SESSION=1
 export PLASMA_DEFAULT_SHELL=io.github.speenotpee.plasmayou
 export XDG_CONFIG_DIRS="/usr/share/plasmayou/xdg:${XDG_CONFIG_DIRS:-/etc/xdg}"
 
@@ -25,11 +29,18 @@ while :; do
     # the signal ends the wait too
     [ $status -gt 128 ] && kill -0 $plasma 2>/dev/null || break
 done
-# kwin goes last, until then somebody could still save something. not forever, it could be another kwin
+# until kwin is gone somebody could still save something. not forever, it could be another kwin
 for _ in $(seq 50); do
     pgrep -x -u "$(id -u)" kwin_wayland > /dev/null || break
     sleep 0.2
 done
-# after a crash or a hard shutdown it never gets here, env.sh catches up on it
-/usr/lib/plasmayou/swap-configs out
+# an app that's still closing could do that too, but the login screen has to wait for us. after a slow one, a crash or a
+# hard shutdown it's env.sh that puts them back
+for _ in $(seq 5); do
+    if ! systemctl --user list-jobs | grep -q ' stop '; then
+        /usr/lib/plasmayou/swap-configs out
+        break
+    fi
+    sleep 0.2
+done
 exit $status

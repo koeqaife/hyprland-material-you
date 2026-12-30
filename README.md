@@ -125,9 +125,11 @@ With the mouse, the launcher, the clipboard history and the power menu need a do
 
 ## How normal Plasma stays normal
 
-KDE keeps its settings in the same files for every session, so PlasmaYou swaps them. While it runs, your normal versions wait in `~/.config/plasmayou/normal`. They move back when you log out. If you shut down or restart instead, or the computer crashes, they move back the next time you log in to normal Plasma.
+KDE keeps its settings in the same files for every session, so PlasmaYou swaps them. While it runs, your normal versions wait in `~/.config/plasmayou/normal`. They move back when you log out. If you shut down or restart instead, the computer crashes or an app takes long to close, they move back the next time you log in to normal Plasma.
 
 This covers KWin, shortcuts, colors, GTK themes, the lock screen, power and input. Monitors, Wi-Fi, autostart and the settings of your apps are shared by both sessions.
+
+When you log in again right after logging out, PlasmaYou and normal Plasma first wait until the apps from before are closed. PlasmaYou does that for up to a minute, normal Plasma for half a minute. Plasma can't start earlier and would send you back to the login screen. If you're still logged in on another screen or console, nothing gets closed there.
 
 KDE Rounded Corners is on by default wherever it's installed. PlasmaYou keeps it off in normal Plasma, unless you have changed its settings there.
 

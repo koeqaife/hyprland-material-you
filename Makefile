@@ -14,7 +14,7 @@ check:
 
 install:
 	install -d "$(LIB)/plasmayou" "$(SHARE)/plasmayou" "$(SHARE)/plasma/shells" "$(SHARE)/sddm/themes" \
-		"$(LIB)/systemd/user/plasma-workspace.target.wants"
+		"$(LIB)/systemd/user/plasma-core.target.wants"
 	cp -r --no-preserve=ownership hypryou/*.py hypryou/version.txt hypryou/src hypryou/utils hypryou/utils_cy \
 		"$(LIB)/plasmayou"
 	find "$(LIB)/plasmayou" -name '*.py[xi]' -delete -o -name '*.c' -delete -o -name setup.py -delete
@@ -35,7 +35,9 @@ install:
 	install -Dm755 -t "$(LIB)/plasmayou" session/swap-configs session/login-look session/keep-clipboard
 	install -Dm644 -t "$(LIB)/systemd/user" session/*.service
 	install -Dm644 -t "$(LIB)/systemd/system" session/system/*
-	cd "$(LIB)/systemd/user/plasma-workspace.target.wants" && ln -sf ../plasmayou.service . && \
+	# they were hooked in there before, and with both kwin waits for every app at logout
+	rm -f "$(LIB)"/systemd/user/plasma-workspace.target.wants/plasmayou*.service
+	cd "$(LIB)/systemd/user/plasma-core.target.wants" && ln -sf ../plasmayou.service . && \
 		for type in text image; do ln -sf ../plasmayou-cliphist@.service plasmayou-cliphist@$$type.service; done
 	install -Dm644 session/env.sh "$(DESTDIR)/etc/xdg/plasma-workspace/env/plasmayou.sh"
 

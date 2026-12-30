@@ -21,4 +21,5 @@ RestartForceExitStatus=SIGRTMIN+3
 Slice=session.slice
 
 [Install]
-WantedBy=plasma-workspace.target
+# not plasma-workspace.target. that one stops last, after every app is gone, and kwin would have to wait too
+WantedBy=plasma-core.target
