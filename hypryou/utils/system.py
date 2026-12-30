@@ -138,9 +138,23 @@ def get_distro() -> str:
     return "Unknown"
 
 
+def get_plasma_version() -> str:
+    # Not from "kwin_wayland --version". KWin makes itself realtime for that
+    # too, and PipeWire can forbid our children to be, so it gets killed
+    try:
+        with open("/usr/share/wayland-sessions/plasma.desktop") as f:
+            for line in f:
+                if line.startswith("X-KDE-PluginInfo-Version="):
+                    return line.strip().split("=")[1]
+    except Exception:
+        pass
+    return "Unknown"
+
+
 STATIC_SYSTEM_INFO = {
     "total_ram": int(get_memory_total()),
     "cpu": f"{get_cpu_name()} ({get_cpu_counts()})",
     "kernel": " ".join(get_kernel_info()),
-    "distro": get_distro()
+    "distro": get_distro(),
+    "plasma": get_plasma_version()
 }

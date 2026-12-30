@@ -2,7 +2,6 @@ from repository import gtk
 from config import info, get_version
 import os
 import platform
-import subprocess
 from utils.system import STATIC_SYSTEM_INFO as STATIC
 from utils.system import get_swap_total
 from src.services.apps import open_uri
@@ -14,11 +13,6 @@ HOSTNAME = os.environ.get("HOSTNAME") or os.uname().nodename
 SHELL = os.environ.get("SHELL", "Unknown")
 GTK_VERSION = f"{gtk.MAJOR_VERSION}.{gtk.MINOR_VERSION}.{gtk.MICRO_VERSION}"
 ICON_SIZE = 18
-
-
-def get_kwin_version() -> str:
-    output = subprocess.check_output(["kwin_wayland", "--version"], text=True)
-    return output.split()[-1]
 
 
 class InfoRow(gtk.Box):
@@ -133,7 +127,7 @@ class InfoPage(gtk.ScrolledWindow):
             InfoRow(),
             self.links_box,
             gtk.Separator(),
-            Row("WM", f"KWin {get_kwin_version()}"),
+            Row("Desktop", f"KDE Plasma {STATIC["plasma"]}"),
             Row("CPU", str(STATIC["cpu"])),
             Row("Memory", f"{STATIC["total_ram"]} MB"),
             Row("Swap", f"{total_swap} MB"),
