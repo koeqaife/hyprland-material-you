@@ -1,6 +1,5 @@
 """What the lock screen and the login screen have to know. Those are QML, in
 assets/greeter, and KDE and SDDM run them."""
-import asyncio
 import html
 import json
 import os
@@ -9,7 +8,6 @@ from os.path import join
 from config import Settings, look_dir
 from repository import glib
 from src.modules.notifications.item import get_messengers
-from src.services.cliphist import copy_newest
 from src.services.dbus import emit, export
 from src.services.notifications import Notification, notifications
 from src.services.state import is_locked
@@ -86,8 +84,6 @@ def on_locked(locked: bool) -> None:
     if locked:
         seen.clear()
         seen.update(notifications.value.keys())
-    else:
-        asyncio.create_task(asyncio.to_thread(copy_newest))
 
 
 class GreeterService(Service):

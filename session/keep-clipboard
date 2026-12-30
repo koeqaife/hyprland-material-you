@@ -1,0 +1,28 @@
+#!/bin/sh
+# keep-clipboard text|image: wl-paste runs this whenever the clipboard changes
+#
+# a copy is gone as soon as its app quits, and after the lock screen. klipper would put it back, but it isn't loaded
+# here. so the last one of each kind is kept in a folder that goes away with the session
+
+only_if_empty=application/x-kde-onlyReplaceEmpty
+
+case $CLIPBOARD_STATE in
+    # it says "sensitive" for passwords, those aren't kept
+    data) tee "$RUNTIME_DIRECTORY/$1" | cliphist store ;;
+    nil)
+        # one of the two is enough, and the other one may still be saving
+        [ "$1" = image ] || exit 0
+        sleep 0.2
+        last=$(ls -t "$RUNTIME_DIRECTORY" | head -n 1)
+        [ "$last" ] || exit 0
+        # kwin refuses this when there's something new already, or when the app cleared the clipboard on purpose
+        wl-copy --type $only_if_empty < /dev/null
+        [ "$(wl-paste --list-types 2>/dev/null)" = $only_if_empty ] || exit 0
+        case $last-$(head -c 7 "$RUNTIME_DIRECTORY/$last" | tr -d '\0') in
+            text-file://) type=text/uri-list ;; # files from dolphin
+            text-*) type=text/plain ;;
+            *) type= ;;
+        esac
+        wl-copy ${type:+--type $type} < "$RUNTIME_DIRECTORY/$last"
+        ;;
+esac

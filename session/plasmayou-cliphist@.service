@@ -6,7 +6,8 @@ ConditionEnvironment=PLASMAYOU_SESSION=1
 
 [Service]
 # without a type it would keep what the lock screen puts there too
-ExecStart=/usr/bin/wl-paste --type %i --watch cliphist store
+ExecStart=/usr/bin/wl-paste --type %i --watch /usr/lib/plasmayou/keep-clipboard %i
+RuntimeDirectory=plasmayou-clipboard
 Restart=on-failure
 Slice=session.slice
 

@@ -30,7 +30,7 @@ install:
 	install -Dm644 -t "$(SHARE)/licenses/plasmayou" LICENSE assets/fonts/OFL.txt assets/fonts/TRADEMARKS.md
 	install -Dm644 -t "$(SHARE)/wayland-sessions" assets/plasmayou.desktop
 	install -Dm755 -t "$(DESTDIR)/usr/bin" build/plasmayouctl session/plasmayou-session
-	install -Dm755 -t "$(LIB)/plasmayou" session/swap-configs session/login-look
+	install -Dm755 -t "$(LIB)/plasmayou" session/swap-configs session/login-look session/keep-clipboard
 	install -Dm644 -t "$(LIB)/systemd/user" session/*.service
 	install -Dm644 -t "$(LIB)/systemd/system" session/system/*
 	cd "$(LIB)/systemd/user/plasma-workspace.target.wants" && ln -sf ../plasmayou.service . && \

@@ -67,13 +67,6 @@ def copy_by_id(item_id: str) -> None:
             decode_proc.stdout.close()
 
 
-def copy_newest() -> None:
-    """The lock screen empties the clipboard, and counts on Klipper to bring it
-    back"""
-    if newest := next(iter(get()), None):
-        copy_by_id(newest)
-
-
 def secure_clear() -> None:
     import subprocess
     db_path = os.path.join(CACHE_DIR, "cliphist/db")
