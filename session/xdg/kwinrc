@@ -32,6 +32,9 @@ ignoreClass=[python3.],waybar,mako,wofi,rofi,fuzzel,swaync,ags,quickshell
 noTileBorder=true
 
 [Windows]
+# 300 ms by itself, and that feels slow. hyprland has 0, but then a popup loses the keyboard when the mouse only crosses the
+# gap between it and the bar
+DelayFocusInterval=100
 ElectricBorderMaximize=false
 ElectricBorderTiling=false
 FocusStealingPreventionLevel=0
