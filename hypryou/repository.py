@@ -1,3 +1,4 @@
+import os
 import versions
 
 from gi.repository import Gtk as gtk
@@ -20,3 +21,6 @@ __all__ = [
     "pango", "nm",
     "bluetooth", "wp"
 ]
+
+# That was only for our GTK, not for what we start
+os.environ["GDK_DEBUG"] = versions.GDK_DEBUG

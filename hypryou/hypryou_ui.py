@@ -131,6 +131,40 @@ module_register_types: dict[str, RegisterType] = {
 }
 
 
+# kde-gtk-config keeps these up to date
+GTK_SETTINGS = {
+    "gtk-theme-name": "gtk-theme",
+    "gtk-icon-theme-name": "icon-theme",
+    "gtk-font-name": "font-name",
+    "gtk-cursor-theme-name": "cursor-theme",
+    "gtk-cursor-theme-size": "cursor-size",
+    "gtk-enable-animations": "enable-animations",
+    "gtk-enable-primary-paste": "gtk-enable-primary-paste"
+}
+
+
+def follow_gsettings() -> None:
+    interface = gio.Settings.new("org.gnome.desktop.interface")
+    settings = gtk.Settings.get_default()
+    for name, key in GTK_SETTINGS.items():
+        interface.bind(key, settings, name, gio.SettingsBindFlags.GET)
+
+    # Not the size from settings.ini, that one is for X11 apps and has the
+    # scale of the monitor in it
+    def convert(*args: t.Any) -> None:
+        settings.set_property("gtk-xft-dpi", round(
+            96 * 1024 * interface.get_double("text-scaling-factor")
+        ))
+        settings.set_property(
+            "gtk-interface-color-scheme",
+            gtk.InterfaceColorScheme(interface.get_enum("color-scheme") + 1)
+        )
+
+    interface.connect("changed::text-scaling-factor", convert)
+    interface.connect("changed::color-scheme", convert)
+    convert()
+
+
 class PlasmaYou(gtk.Application):
     __gtype_name__ = "PlasmaYou"
 
@@ -219,6 +253,7 @@ class PlasmaYou(gtk.Application):
         await self.start_services()
 
         self.display = gdk.Display.get_default()
+        follow_gsettings()
         icon_theme = gtk.IconTheme.get_for_display(self.display)
         icon_theme.add_search_path(f"{ASSETS_DIR}/icons")
 
