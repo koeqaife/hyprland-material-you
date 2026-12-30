@@ -12,6 +12,7 @@ Mode=Constant
 blurEnabled=true
 krohnkiteEnabled=true
 kwin4_effect_shapecornersEnabled=true
+plasmayou_slideEnabled=true
 
 [Round-Corners]
 DisableOutlineTile=false

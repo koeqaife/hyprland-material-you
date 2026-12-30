@@ -1,0 +1,12 @@
+{
+    "KPackageStructure": "KWin/Effect",
+    "KPlugin": {
+        "Category": "Window Open/Close Animation",
+        "Description": "Slides the bar and the popups of PlasmaYou in and out",
+        "Id": "plasmayou_slide",
+        "License": "GPL-3.0",
+        "Name": "PlasmaYou"
+    },
+    "X-KWin-Internal": true,
+    "X-Plasma-API": "javascript"
+}

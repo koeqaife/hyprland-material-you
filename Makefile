@@ -23,6 +23,8 @@ install:
 	cp -r --no-preserve=ownership hypryou-assets/* "$(SHARE)/plasmayou"
 	cp -rT --no-preserve=ownership shell "$(SHARE)/plasma/shells/io.github.speenotpee.plasmayou"
 	cp -rT --no-preserve=ownership login "$(SHARE)/sddm/themes/plasmayou"
+	install -d "$(SHARE)/kwin/effects"
+	cp -rT --no-preserve=ownership slide "$(SHARE)/kwin/effects/plasmayou_slide"
 	install -Dm644 -t "$(SHARE)/plasmayou/xdg" session/xdg/*
 	install -Dm644 -t "$(SHARE)/plasmayou/xdg-normal" session/xdg-normal/*
 	install -Dm644 -t "$(SHARE)/plasmayou" session/kglobalshortcutsrc
