@@ -1,7 +1,6 @@
 from repository import gio, glib, gtk, layer_shell
-from utils.debounce import sync_debounce
 from utils.logger import logger
-from src.services.dbus import send, system_bus
+from src.services.dbus import name_owner_changed, send, system_bus
 from src.services.state import close_window, lock
 from src.services.mpris import players
 from config import Settings
@@ -9,10 +8,13 @@ from src import widget
 import weakref
 import typing as t
 
+SHUTDOWN = "org.kde.Shutdown"
+
 
 def leave(method: str) -> None:
     """Lets the apps save their things first."""
-    send("org.kde.Shutdown", "/Shutdown", "org.kde.Shutdown", method)
+    logger.info("Asking KDE for %s", method)
+    send(SHUTDOWN, "/Shutdown", SHUTDOWN, method)
 
 
 class ActionButton(gtk.Button):
@@ -22,9 +24,13 @@ class ActionButton(gtk.Button):
         self,
         icon: str,
         label: str,
-        on_click: t.Callable[[], None]
+        on_click: t.Callable[[], None],
+        ask: bool = False
     ) -> None:
-        self.on_click = sync_debounce(750, 1, True)(on_click)
+        self.text = label
+        self.callback = on_click
+        self.ask = ask
+        self.timeout_id: int | None = None
         self.box = gtk.Box(
             css_classes=("power-button-box",)
         )
@@ -42,9 +48,41 @@ class ActionButton(gtk.Button):
 
         self.handler_id = self.connect("clicked", self.on_click)
 
+    def on_click(self, *args: t.Any) -> None:
+        if self.ask and self.timeout_id is None:
+            logger.info("%s? Waiting for a second click", self.text)
+            self.label.set_label("Sure?")
+            self.timeout_id = glib.timeout_add_seconds(3, self.forget)
+            return
+        if self.ask:
+            # KDE waits for them, and shows nothing meanwhile
+            self.stop_timeout()
+            self.label.set_label("Closing your apps…")
+            self.get_parent().set_sensitive(False)
+            self.timeout_id = glib.timeout_add(9000, self.make_room)
+        self.callback()
+
+    def make_room(self) -> bool:
+        """After 10 seconds KDE asks what to do with the apps that are still
+        there. That's a notification, and it would open below the menu."""
+        self.timeout_id = None
+        close_window("power_menu")
+        return False
+
+    def forget(self) -> bool:
+        self.timeout_id = None
+        self.label.set_label(self.text)
+        return False
+
+    def stop_timeout(self) -> None:
+        if self.timeout_id is not None:
+            glib.source_remove(self.timeout_id)
+            self.timeout_id = None
+
     def destroy(self) -> None:
+        self.stop_timeout()
         self.disconnect(self.handler_id)
-        del self.on_click
+        del self.callback
 
 
 class PowerMenu(gtk.Box):
@@ -57,9 +95,9 @@ class PowerMenu(gtk.Box):
         self.children = (
             ActionButton("lock", "Lock", self.on_lock),
             ActionButton("bedtime", "Sleep", self.on_sleep),
-            ActionButton("logout", "Logout", self.on_logout),
-            ActionButton("restart_alt", "Restart", self.on_restart),
-            ActionButton("mode_off_on", "Shutdown", self.on_shutdown),
+            ActionButton("logout", "Logout", self.on_logout, True),
+            ActionButton("restart_alt", "Restart", self.on_restart, True),
+            ActionButton("mode_off_on", "Shutdown", self.on_shutdown, True),
         )
         for child in self.children:
             self.append(child)
@@ -70,10 +108,23 @@ class PowerMenu(gtk.Box):
                 "close", "Cancel", self.on_cancel
             )
             self.append(self.cancel_button)
+        self.watcher_id = name_owner_changed.watch(
+            "notify", self.on_name_owner_changed
+        )
         if __debug__:
             weakref.finalize(
                 self, lambda: logger.debug("PowerMenu finalized")
             )
+
+    def on_name_owner_changed(
+        self, name: str, old_owner: str, new_owner: str
+    ) -> None:
+        # Gone while we're still here: somebody canceled it, or an app did
+        if name == SHUTDOWN and not new_owner:
+            for button in self.children:
+                button.stop_timeout()
+                button.forget()
+            self.set_sensitive(True)
 
     def on_lock(self, *args: t.Any) -> None:
         lock()
@@ -102,6 +153,7 @@ class PowerMenu(gtk.Box):
         close_window("power_menu")
 
     def destroy(self) -> None:
+        name_owner_changed.unwatch(self.watcher_id)
         for child in self.children:
             child.destroy()
             self.remove(child)

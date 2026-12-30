@@ -121,7 +121,7 @@ You can add shortcuts of your own too. With `%n%` one becomes ten, for the keys 
 
 Your own images go into `~/Pictures/wallpapers`. For scripts, `plasmayouctl help` lists the commands behind the shortcuts. It only works while PlasmaYou is running, and exits with 1 when something went wrong.
 
-With the mouse, the launcher, the clipboard history and the power menu need a double click. The power menu also needs `Enter` twice in a row, as fast as a double click.
+Logout, Restart and Shutdown in the power menu ask first, click again to confirm. In the clipboard history, the first click on a picture shows it, and the next one copies it.
 
 ## How normal Plasma stays normal
 

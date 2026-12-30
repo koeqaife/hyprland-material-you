@@ -358,7 +358,9 @@ class NotificationsWatcher:
         expire_timeout: int
     ) -> int:
         dismiss_on_timeout = False
-        if expire_timeout > 0:
+        # 0 means never, like when KDE asks about apps that don't close at
+        # logout. Only -1 leaves it to us
+        if expire_timeout >= 0:
             dismiss_on_timeout = False
         else:
             dismiss_on_timeout = True

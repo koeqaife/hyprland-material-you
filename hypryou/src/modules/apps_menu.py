@@ -45,7 +45,6 @@ class AppItem(gtk.Revealer):
     __gtype_name__ = "AppItem"
 
     def __init__(self, item: Application) -> None:
-        self.on_click = sync_debounce(750, 1, True)(self._on_click)
         self.box = gtk.Box(
             css_classes=("app-item-box",)
         )
@@ -79,13 +78,7 @@ class AppItem(gtk.Revealer):
         self.box.append(self.icon)
         self.box.append(self.label)
 
-        self.on_click_handler = self.button.connect("clicked", self.on_click)
-        self.on_activate_handler = self.button.connect(
-            "activate", self._on_click
-        )
-
-    def _on_click(self, *args: t.Any) -> None:
-        self.launch()
+        self.on_click_handler = self.button.connect("clicked", self.launch)
 
     def launch(self, *args: t.Any) -> None:
         close_window("apps_menu")
@@ -93,8 +86,6 @@ class AppItem(gtk.Revealer):
 
     def destroy(self) -> None:
         self.button.disconnect(self.on_click_handler)
-        self.button.disconnect(self.on_activate_handler)
-        del self.on_click
 
 
 class AppsBox(gtk.Box):

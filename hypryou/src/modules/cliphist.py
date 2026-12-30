@@ -15,7 +15,7 @@ import typing as t
 
 FOUND_THRESHOLD = 0.45
 data_regex = re.compile(
-    r"\[\[ binary data (\d+) (KiB|MiB) (\w+) (\d+)x(\d+) \]\]"
+    r"\[\[ binary data (\d+) (B|KiB|MiB) (\w+) (\d+)x(\d+) \]\]"
 )
 
 
@@ -28,7 +28,6 @@ class ClipItem(gtk.Revealer):
     __gtype_name__ = "ClipHistoryItem"
 
     def __init__(self, item: tuple[str, str], search: str) -> None:
-        self.on_activate = sync_debounce(750, 1, True)(self._on_activate)
         self.button = gtk.Button(
             css_classes=("cliphist-item",),
             tooltip_text=item[1]
@@ -52,9 +51,6 @@ class ClipItem(gtk.Revealer):
         self.update_search(search)
 
         self.on_click_handler = self.button.connect("clicked", self.on_click)
-        self.on_activate_handler = self.button.connect(
-            "activate", self._on_activate
-        )
 
     def idle_widget(self) -> None:
         self.button.set_child(None)
@@ -123,14 +119,12 @@ class ClipItem(gtk.Revealer):
     def check_is_image(self) -> None:
         match = data_regex.match(self.item[1])
         if match:
-            format = match[3]
-            if format == "png":
-                self.add_css_class("is-image")
-                self.width = int(match[4])
-                self.height = int(match[5])
-                self.is_image = True
-                self.format = format
-                return
+            self.add_css_class("is-image")
+            self.format = match[3]
+            self.width = int(match[4])
+            self.height = int(match[5])
+            self.is_image = True
+            return
 
         self.width = 0
         self.height = 0
@@ -138,13 +132,11 @@ class ClipItem(gtk.Revealer):
         self.format = None
 
     def on_click(self, *args: t.Any) -> None:
-        if self.is_image:
+        if self.is_image and not self.show_image:
             self.show_image = True
             self.update_widget()
-        self.on_activate()
-
-    def _on_activate(self, *args: t.Any) -> None:
-        self._activate()
+        else:
+            self._activate()
 
     def _activate(self, *args: t.Any) -> None:
         close_window("cliphist")
@@ -169,7 +161,6 @@ class ClipItem(gtk.Revealer):
 
     def destroy(self) -> None:
         self.button.disconnect(self.on_click_handler)
-        self.button.disconnect(self.on_activate_handler)
 
 
 class ClipHistoryBox(gtk.Box):
