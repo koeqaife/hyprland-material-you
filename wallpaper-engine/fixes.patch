@@ -3,6 +3,20 @@ same license as those, GPL-2.0:
 
 - A frame goes to the graphics card in blocks, one after the other, so big
   wallpapers don't hold up everything else.
+- Videos play at their own speed, not at the monitor's. The same 4K one on three
+  monitors filled the graphics card. That's "Power-saving playback" in the
+  settings, on by default now. It scales a bit more coarsely and loops may be
+  less smooth, the Fps setting doesn't limit it anymore, and the desktop doesn't
+  wait for the next frame.
+- Layers and videos in a scene are drawn about as big as they are on the monitor.
+  Many scenes are made for 4K and took far longer than they had to. What may get
+  bigger later keeps its size: layers that keyframes or, as far as it can tell,
+  scripts scale, what another layer or an effect shows, and 3D scenes. So do
+  scenes with a fragment shader that seems to count pixels. Very fine lines and
+  small blocks that are made in another way can look uneven, and effects or
+  puppets that zoom in a bit softer.
+- A scene starts again when its monitor gets another size or scale, or when
+  Plasma moves it to another monitor. It only got squeezed before.
 - Several monitors no longer load Vulkan at the same moment, which crashed
   plasmashell with NVIDIA's driver.
 - A wallpaper stops behind a window on its own monitor's desktop. Since Plasma
@@ -11,6 +25,21 @@ same license as those, GPL-2.0:
 - In 2D scenes clicks land where the pointer is, also with a zoom or on a
   monitor with another shape than the scene.
 
+diff --git a/plugin/contents/config/main.xml b/plugin/contents/config/main.xml
+index 39f182a..97389b1 100644
+--- a/plugin/contents/config/main.xml
++++ b/plugin/contents/config/main.xml
+@@ -83,8 +83,8 @@
+       <default>false</default>
+     </entry>
+     <entry name="MpvPowerSaving" type="Bool">
+-      <label>Power-saving video playback: cheap scaling, frames at the video's own rate, capped at the Fps setting</label>
+-      <default>false</default>
++      <label>Power-saving video playback: cheap scaling, frames at the video's own rate</label>
++      <default>true</default>
+     </entry>
+     <entry name="VerboseLogging" type="Bool">
+       <label>Verbose logging</label>
 diff --git a/plugin/contents/ui/WindowModel.qml b/plugin/contents/ui/WindowModel.qml
 index 9c22f4e..6ac6fa0 100644
 --- a/plugin/contents/ui/WindowModel.qml
@@ -76,11 +105,374 @@ index 9c22f4e..6ac6fa0 100644
      }
  
      Connections {
+diff --git a/plugin/contents/ui/backend/Mpv.qml b/plugin/contents/ui/backend/Mpv.qml
+index 012d064..4972bb6 100644
+--- a/plugin/contents/ui/backend/Mpv.qml
++++ b/plugin/contents/ui/backend/Mpv.qml
+@@ -66,10 +66,10 @@ Item{
+         anchors.fill: parent
+         mute: background.mute
+         volume: 0
+-        // Opt-in power saving: cheap scalers, the video's own frame rate, and
+-        // at most as many redraws per second as scenes get (Fps setting).
++        // Power saving: cheap scalers and the video's own frame rate. Without it
++        // mpv redraws on every refresh of the monitor, and the same 4K video on
++        // three of them fills a laptop's graphics card.
+         powerSaving: background.mpvPowerSaving
+-        maxFps: background.mpvPowerSaving ? background.fps : 0
+         Connections {
+             ignoreUnknownSignals: true
+             function onFirstFrame() {
+@@ -133,7 +133,6 @@ Item{
+         videoRate = videoRate;
+         player.mute = player.mute;
+         player.powerSaving = player.powerSaving;
+-        player.maxFps = player.maxFps;
+         volumeFade.freeze();
+     }
+     // Called by main.qml once this backend has faded out, some time before
+diff --git a/plugin/contents/ui/backend/Scene.qml b/plugin/contents/ui/backend/Scene.qml
+index 4672145..92bac28 100644
+--- a/plugin/contents/ui/backend/Scene.qml
++++ b/plugin/contents/ui/backend/Scene.qml
+@@ -271,6 +271,9 @@ Item{
+         player.muted = player.muted;
+         volumeFade.freeze();
+     }
++
++    readonly property bool fits: player.fits !== false
++
+     function getMouseTarget() {
+         return Qt.binding(function() { return player; })
+     }
+diff --git a/plugin/contents/ui/main.qml b/plugin/contents/ui/main.qml
+index 58302d6..00b48be 100644
+--- a/plugin/contents/ui/main.qml
++++ b/plugin/contents/ui/main.qml
+@@ -49,6 +49,15 @@ Rectangle {
+     // target size is fixed when the backend item is built, hence the reload
+     // below rather than a live binding.
+     property real   renderScale: wallpaper.configuration.RenderScale / 100.0
++    // The same goes for the monitor.  Plasma moves wallpapers to other ones when
++    // one gets unplugged, and an upright one would show a wide scene squeezed.
++    // Not while it's paused: that draws a single frame of the new one, and a video
++    // in there is still black.
++    Timer {
++        interval: 500
++        running: background.ok && backendLoader.item?.fits === false
++        onTriggered: background.loadBackend()
++    }
+     property string postProcessing: get_opt_value('postprocessing', false) ? "ultra" : ""
+     property bool   systemAudioCapture: wallpaper.configuration.SystemAudioCapture
+     property string mprisPlayer: wallpaper.configuration.MprisPlayer
+diff --git a/plugin/contents/ui/page/SettingPage.qml b/plugin/contents/ui/page/SettingPage.qml
+index 4f9a0b9..67c1531 100644
+--- a/plugin/contents/ui/page/SettingPage.qml
++++ b/plugin/contents/ui/page/SettingPage.qml
+@@ -574,7 +574,7 @@ Flickable {
+                 actor: Switch {
+                     id: ckbox_mpvPowerSaving
+                     ToolTip.visible: hovered
+-                    ToolTip.text: i18nc("@info:tooltip", "Cheaper scaling, frames at the video's own rate and at most the scene Fps redraws per second. Uses noticeably less CPU and GPU; loop points may be less smooth.")
++                    ToolTip.text: i18nc("@info:tooltip", "Cheaper scaling, and frames at the video's own rate. Uses noticeably less CPU and GPU; loop points may be less smooth.")
+                 }
+             }
+         }
+diff --git a/src/backend_mpv/MpvBackend.cpp b/src/backend_mpv/MpvBackend.cpp
+index 192e9f0..7c9a421 100644
+--- a/src/backend_mpv/MpvBackend.cpp
++++ b/src/backend_mpv/MpvBackend.cpp
+@@ -302,13 +302,16 @@ const std::vector<std::pair<const char*, const char*>>& MpvObject::powerSavingOp
+         // on a 120 Hz panel); with no audio track `audio` sync falls back to
+         // the system clock and presents at the video's own rate.
+         { "video-sync", "audio" },
++        // In that mode mpv starts 50 ms early and waits for the right moment, on the
++        // render thread of the desktop.  Everything else in plasmashell waits along.
++        { "video-timing-offset", "0" },
+     };
+     return opts;
+ }
+ 
+ // Measured on a 1080p60 wallpaper on a 2520x1680@120 laptop panel (Intel
+ // Iris Xe), separate mpv instance: CPU 30.4% -> 16.7%, GPU render busy
+-// 28.4% -> 6.4%.  Off by default: the default chain looks better and
++// 28.4% -> 6.4%.  The price: mpv's own chain looks better and
+ // display-resample hides loop-wrap judder.
+ void MpvObject::setPowerSaving(bool on) {
+     if (on == m_powerSaving) return;
+@@ -561,8 +564,8 @@ MpvObject::MpvObject(QQuickItem* parent)
+     mpv_set_option_string(m_mpv, "vd-lavc-threads", "2");
+ 
+     // Retime the video clock to the display refresh — smooths the loop
+-    // wrap and avoids judder on long-running wallpaper sessions.  The
+-    // default `audio` sync mode is wrong here (we have no audio path).
++    // wrap and avoids judder on long-running wallpaper sessions.
++    // MpvPowerSaving goes back to mpv's own `audio`.
+     mpv_set_option_string(m_mpv, "video-sync", "display-resample");
+ 
+     // Modern per-file loop form.  `loop=inf` is the deprecated
+diff --git a/src/backend_mpv/MpvBackend.hpp b/src/backend_mpv/MpvBackend.hpp
+index 6ce47da..c2dcbe4 100644
+--- a/src/backend_mpv/MpvBackend.hpp
++++ b/src/backend_mpv/MpvBackend.hpp
+@@ -109,7 +109,7 @@ class MpvObject : public QQuickFramebufferObject {
+     Q_PROPERTY(QString logfile READ logfile WRITE setLogfile NOTIFY logfileChanged)
+     Q_PROPERTY(int volume READ volume WRITE setVolume NOTIFY volumeChanged)
+     Q_PROPERTY(bool initialized READ initialized NOTIFY initializedChanged)
+-    // Opt-in (MpvPowerSaving): cheap scalers, frames at the video's own rate.
++    // MpvPowerSaving: cheap scalers, frames at the video's own rate.
+     Q_PROPERTY(bool powerSaving READ powerSaving WRITE setPowerSaving NOTIFY powerSavingChanged)
+     // Upper bound on how often a new video frame is drawn; 0 = every frame
+     // mpv produces.  mpv drops the frames in between, like on a slow display.
+diff --git a/tests/qml/Helpers/WallpaperFake.qml b/tests/qml/Helpers/WallpaperFake.qml
+index c36da0b..ebb0622 100644
+--- a/tests/qml/Helpers/WallpaperFake.qml
++++ b/tests/qml/Helpers/WallpaperFake.qml
+@@ -42,7 +42,7 @@ Item {
+         "NoRandomWhilePaused": false,
+         "UserPaused":          false,
+         "MpvStats":            false,
+-        "MpvPowerSaving":      false,
++        "MpvPowerSaving":      true,
+         "VerboseLogging":      false,
+         "MouseInput":          false,
+         "AnimatedPreview":     false,
+diff --git a/tests/qml/_stubs/README.md b/tests/qml/_stubs/README.md
+index 60b7db4..4014e50 100644
+--- a/tests/qml/_stubs/README.md
++++ b/tests/qml/_stubs/README.md
+@@ -67,7 +67,7 @@ known shortcuts. When you add a new test that needs a stub method:
+ |--------------------|--------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------|
+ | AbstractTasksModel | libtaskmanager (Plasma framework)    | Singleton exposing the Role enum (AppName=257 ... IsWindow=268) + readonly camelCase aliases.                                                                             | Enum values match real numeric IDs so TasksModel.data() switch matches.                                      |
+ | ActivityInfo       | libtaskmanager (Plasma framework)    | Property: currentActivity (string).                                                                                                                                       | Empty string by default; tests assign directly.                                                              |
+-| TasksModel         | libtaskmanager (Plasma framework)    | Properties: count, filterByScreen, filterByActivity, activity, screenGeometry, virtualDesktop, sortMode, groupMode, filterByVirtualDesktop. Functions: makeModelIndex(i), data(idx, role). Signal: activeTaskChanged. Enums: SortOrder, GroupMode. | _windows array drives data() lookups by role-ID; activeTaskChanged is manually emitted by tests.             |
++| TasksModel         | libtaskmanager (Plasma framework)    | Properties: count, filterByScreen, filterByActivity, filterByCurrentVirtualDesktop, activity, screenGeometry, virtualDesktop, sortMode, groupMode, filterByVirtualDesktop. Functions: makeModelIndex(i), data(idx, role). Signal: activeTaskChanged. Enums: SortOrder, GroupMode. | _windows array drives data() lookups by role-ID; activeTaskChanged is manually emitted by tests.             |
+ | VirtualDesktopInfo | libtaskmanager (Plasma framework)    | Property: currentDesktop.                                                                                                                                                 | Always 0; tests assign directly.                                                                             |
+ 
+ ## Rules for stub authors
+diff --git a/tests/qml/_stubs/org/kde/taskmanager/TasksModel.qml b/tests/qml/_stubs/org/kde/taskmanager/TasksModel.qml
+index e0214a5..5ea8e68 100644
+--- a/tests/qml/_stubs/org/kde/taskmanager/TasksModel.qml
++++ b/tests/qml/_stubs/org/kde/taskmanager/TasksModel.qml
+@@ -1,6 +1,6 @@
+ // Test stub — see tests/qml/_stubs/README.md for contract.
+ // Real source: libtaskmanager (Plasma framework)
+-// Last contract review: 2026-09-22
++// Last contract review: 2026-12-31
+ 
+ // Stub for TaskManager.TasksModel — backs WindowModel.qml's window-aware
+ // pause logic. Production code calls makeModelIndex(i) + data(idx, role)
+@@ -14,6 +14,7 @@ QtObject {
+     property int    count: _windows.length
+     property bool   filterByScreen: false
+     property bool   filterByActivity: false
++    property bool   filterByCurrentVirtualDesktop: false
+     property string activity: ""
+     property var    screenGeometry: ({ x: 0, y: 0, width: 1920, height: 1080 })
+     property var    virtualDesktop: 0
+diff --git a/tests/qml/tst_backend_mpv.qml b/tests/qml/tst_backend_mpv.qml
+index b00459f..b53b84b 100644
+--- a/tests/qml/tst_backend_mpv.qml
++++ b/tests/qml/tst_backend_mpv.qml
+@@ -106,25 +106,17 @@ TestCase {
+         compare(p.lastCommand[1], "stats/display-stats-toggle");
+     }
+ 
+-    // MpvPowerSaving is opt-in: off, the player keeps mpv's quality chain and
+-    // draws every frame; on, it also caps redraws at the scene Fps setting.
+-    function test_powerSavingOffByDefault_noFrameCap() {
+-        const p = _findMpvPlayer();
+-        background.mpvPowerSaving = false;
+-        compare(p.powerSaving, false);
+-        compare(p.maxFps, 0);
+-    }
+-
+-    function test_powerSavingOn_capsAtSceneFps() {
++    // MpvPowerSaving: on, the player takes cheap scalers and the video's own
++    // frame rate; off, it keeps mpv's quality chain. Every frame gets drawn
++    // either way, the scene Fps setting is only for scenes.
++    function test_powerSaving_followsTheSetting_noFrameCap() {
+         const p = _findMpvPlayer();
+         background.fps = 24;
+-        background.mpvPowerSaving = true;
+-        compare(p.powerSaving, true);
+-        compare(p.maxFps, 24);
+-        background.fps = 30;               // follows the Fps setting live
+-        compare(p.maxFps, 30);
+-        background.mpvPowerSaving = false; // and lets go of it when switched off
+-        compare(p.maxFps, 0);
++        for (const on of [false, true, false]) {
++            background.mpvPowerSaving = on;
++            compare(p.powerSaving, on);
++            compare(p.maxFps, 0);
++        }
+     }
+ 
+     function test_videoRateChangedSetsSpeedProperty() {
+@@ -294,18 +286,14 @@ TestCase {
+     // Power saving is per-plugin, not per-wallpaper, but toggling it during
+     // a handoff must not reach a player that is already being stopped.
+     function test_freezeOptions_keeps_power_saving() {
+-        background.fps = 24;
+         background.mpvPowerSaving = true;
+         const item = freshMpvComp.createObject(mpv.parent);
+         const p = item.data.find(o => o && typeof o.setProperty === "function"
+                                       && typeof o.command === "function");
+         compare(p.powerSaving, true);
+-        compare(p.maxFps, 24);
+         item.freezeOptions();
+         background.mpvPowerSaving = false;
+-        background.fps = 30;
+         compare(p.powerSaving, true, "frozen backend followed the power-saving switch");
+-        compare(p.maxFps, 24, "frozen backend followed the Fps setting");
+         item.destroy();
+     }
+ 
+diff --git a/tests/qml/tst_windowmodel.qml b/tests/qml/tst_windowmodel.qml
+index 617ff9c..1f9dc4b 100644
+--- a/tests/qml/tst_windowmodel.qml
++++ b/tests/qml/tst_windowmodel.qml
+@@ -1,5 +1,5 @@
+ // WindowModel.qml — window-aware pause/play. The model owns a TasksModel
+-// (stubbed), an ActivityInfo + VirtualDesktopInfo (also stubbed), and a
++// (stubbed), an ActivityInfo (also stubbed), and a
+ // SortFilterModel. We drive coverage by:
+ //   1. Setting a fixture window list on the inner TasksModel via its `_windows`
+ //      stub property.
+@@ -357,7 +357,7 @@ TestCase {
+         wm.logging = false;
+     }
+ 
+-    // ── ActivityInfo / VirtualDesktopInfo signal handlers ────────────────────
++    // ── ActivityInfo signal handler ──────────────────────────────────────────
+     function _findActivityInfo() {
+         const buckets = [wm.children || [], wm.data || []];
+         for (const b of buckets) {
+@@ -369,34 +369,6 @@ TestCase {
+         return null;
+     }
+ 
+-    function _findVirtualDesktopInfo() {
+-        const buckets = [wm.children || [], wm.data || []];
+-        for (const b of buckets) {
+-            for (let i = 0; i < b.length; i++) {
+-                const v = b[i];
+-                if (v && typeof v.currentDesktop !== "undefined"
+-                     && typeof v.currentActivity === "undefined"
+-                     && !("_windows" in v)) return v;
+-            }
+-        }
+-        return null;
+-    }
+-
+-    function test_activityChanged_rereadsCurrentDesktop() {
+-        // TasksModel filters by wModel.desktop and nothing else re-reads it
+-        // when the activity changes, so the switch has to pull the current
+-        // desktop across itself.
+-        const ai = _findActivityInfo();
+-        const vdi = _findVirtualDesktopInfo();
+-        verify(ai !== null);
+-        verify(vdi !== null);
+-        vdi.currentDesktop = 7;
+-        wm.desktop = 0;   // desync, so the re-read is observable
+-        ai.currentActivity = "activity-Z";
+-        compare(wm.desktop, 7,
+-                "an activity switch must re-read VirtualDesktopInfo.currentDesktop");
+-    }
+-
+     function test_activitySwitch_tracksActivityAndRedecides() {
+         // The window lives only on the activity being switched TO. Nothing in
+         // TasksModel moves on an activity switch (filterByActivity is off), so
+@@ -424,21 +396,16 @@ TestCase {
+                 "a maximized window on the newly-current activity must pause");
+     }
+ 
+-    function test_desktopKeepsTrackingAfterActivitySwitch() {
+-        // Desktop writes used to be gated on the activity captured at load, so
+-        // every desktop change after a switch was dropped and TasksModel went
+-        // on filtering by the wrong virtual desktop.
+-        const ai = _findActivityInfo();
+-        const vdi = _findVirtualDesktopInfo();
+-        verify(ai !== null);
+-        verify(vdi !== null);
+-        ai.currentActivity = "activity-C";
+-        vdi.currentDesktop = 4;
+-        compare(wm.desktop, 4,
+-                "desktop changes must keep landing after an activity switch");
++    // ── tasksModel ───────────────────────────────────────────────────────────
++    function test_tasksModel_picksTheDesktopItself() {
++        // Since Plasma 6.8 every screen can be on another desktop, and only
++        // TasksModel knows which one is on this screen.
++        const tm = _findTasksModel();
++        verify(tm !== null);
++        compare(tm.filterByCurrentVirtualDesktop, true);
++        compare(tm.filterByVirtualDesktop, false);
+     }
+ 
+-    // ── tasksModel signal handlers ───────────────────────────────────────────
+     function test_tasksModelActiveTaskChanged_triggersUpdate() {
+         // Production handler: onActiveTaskChanged → updateWindowsinfo() →
+         // triggerTimer.start(). Observable: the (currently-stopped) trigger
+@@ -453,18 +420,4 @@ TestCase {
+                "onActiveTaskChanged must schedule the triggerTimer");
+         tt.stop();
+     }
+-
+-    function test_tasksModelVirtualDesktopChanged_triggersUpdate() {
+-        // Production handler: onVirtualDesktopChanged → updateWindowsinfo()
+-        // → triggerTimer.start(). Same observable as activeTaskChanged.
+-        const tm = _findTasksModel();
+-        verify(tm !== null);
+-        const tt = _findTriggerTimer();
+-        verify(tt !== null);
+-        tt.stop();
+-        tm.virtualDesktopChanged();
+-        verify(tt.running,
+-               "onVirtualDesktopChanged must schedule the triggerTimer");
+-        tt.stop();
+-    }
+ }
 diff --git a/src/backend_scene/qml_helper/SceneBackend.cpp b/src/backend_scene/qml_helper/SceneBackend.cpp
-index 76ea93f..538e78b 100644
+index 76ea93f..740f042 100644
 --- a/src/backend_scene/qml_helper/SceneBackend.cpp
 +++ b/src/backend_scene/qml_helper/SceneBackend.cpp
-@@ -2096,6 +2096,14 @@ static void flushJsConsole(QJSEngine* engine, const QJSValue& consoleObj, qint64
+@@ -564,6 +564,26 @@ void SceneObject::resizeFb() {
+     fireResizeScreen(w, h);
+ }
+ 
++QSizeF SceneObject::parentPixels() const {
++    if (! window() || ! parentItem()) return {};
++    return parentItem()->size() * window()->devicePixelRatio();
++}
++
++bool SceneObject::fits() const {
++    const QSizeF now = parentPixels();
++    return now.isEmpty() || m_startPixels.isEmpty() || now == m_startPixels;
++}
++
++void SceneObject::geometryChange(const QRectF& now, const QRectF& before) {
++    QQuickItem::geometryChange(now, before);
++    Q_EMIT fitsChanged();
++}
++
++void SceneObject::itemChange(ItemChange change, const ItemChangeData& data) {
++    QQuickItem::itemChange(change, data);
++    if (change == ItemDevicePixelRatioHasChanged || change == ItemSceneChange) Q_EMIT fitsChanged();
++}
++
+ QSGNode* SceneObject::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*) {
+     TextureNode* node = static_cast<TextureNode*>(oldNode);
+     const auto*  rif  = window() ? window()->rendererInterface() : nullptr;
+@@ -600,6 +620,8 @@ QSGNode* SceneObject::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData*) {
+                                                     (uint32_t)std::max(0, m_renderPixelWidth),
+                                                     (uint32_t)std::max(0, m_renderPixelHeight));
+             node->initVulkan((int)extent.width, (int)extent.height, m_hdrOutput, m_deterministic);
++            // A second node gets the renderer that's already there
++            if (m_startPixels.isEmpty()) m_startPixels = parentPixels();
+ 
+             connect(
+                 node, &TextureNode::redraw, window(), &QQuickWindow::update, Qt::QueuedConnection);
+@@ -2096,6 +2118,14 @@ static void flushJsConsole(QJSEngine* engine, const QJSValue& consoleObj, qint64
      if (len > 0) engine->evaluate("console._buf = [];");
  }
  
@@ -95,7 +487,7 @@ index 76ea93f..538e78b 100644
  void SceneObject::mousePressEvent(QMouseEvent* event) {
      if (m_cursorTargets.empty() || ! m_jsEngine) return;
  
-@@ -2106,11 +2114,11 @@ void SceneObject::mousePressEvent(QMouseEvent* event) {
+@@ -2106,11 +2136,11 @@ void SceneObject::mousePressEvent(QMouseEvent* event) {
  #endif
      m_mouseNx    = (float)(pos.x() / width());
      m_mouseNy    = (float)(pos.y() / height());
@@ -109,7 +501,7 @@ index 76ea93f..538e78b 100644
      // Widget pixels (top-down) for event.screenPosition — same units as
      // engine.screenResolution, so script idioms reading both off the event
      // can normalise without a second source of truth.
-@@ -2267,11 +2275,11 @@ void SceneObject::mouseReleaseEvent(QMouseEvent* event) {
+@@ -2267,11 +2297,11 @@ void SceneObject::mouseReleaseEvent(QMouseEvent* event) {
  #else
      auto pos = event->localPos();
  #endif
@@ -123,7 +515,7 @@ index 76ea93f..538e78b 100644
      // Widget-pixel screen coords for event.screenPosition (top-down, shares
      // units with engine.screenResolution).
      m_cursorScreenX = (float)pos.x();
-@@ -2361,8 +2369,8 @@ void SceneObject::mouseMoveEvent(QMouseEvent* event) {
+@@ -2361,8 +2391,8 @@ void SceneObject::mouseMoveEvent(QMouseEvent* event) {
      // so cwp flips Y while csp passes through.
      m_mouseNx       = (float)(pos.x() / width());
      m_mouseNy       = (float)(pos.y() / height());
@@ -134,7 +526,7 @@ index 76ea93f..538e78b 100644
      m_cursorScreenX = (float)pos.x();
      m_cursorScreenY = (float)pos.y();
  
-@@ -2413,8 +2421,8 @@ void SceneObject::hoverMoveEvent(QHoverEvent* event) {
+@@ -2413,8 +2443,8 @@ void SceneObject::hoverMoveEvent(QHoverEvent* event) {
      // so cwp flips Y while csp passes through.
      m_mouseNx       = (float)(pos.x() / width());
      m_mouseNy       = (float)(pos.y() / height());
@@ -146,10 +538,47 @@ index 76ea93f..538e78b 100644
      m_cursorScreenY = (float)pos.y();
  
 diff --git a/src/backend_scene/qml_helper/SceneBackend.hpp b/src/backend_scene/qml_helper/SceneBackend.hpp
-index bb095dc..437427c 100644
+index bb095dc..da11350 100644
 --- a/src/backend_scene/qml_helper/SceneBackend.hpp
 +++ b/src/backend_scene/qml_helper/SceneBackend.hpp
-@@ -1067,6 +1067,9 @@ private:
+@@ -108,6 +108,9 @@ class SceneObject : public QQuickItem {
+     // so the wrapper's BackgroundColor Rectangle shows through the bars
+     // instead of the renderer drawing them itself.
+     Q_PROPERTY(qreal nativeAspectRatio READ nativeAspectRatio NOTIFY nativeAspectRatioChanged)
++    // False when the wallpaper has to start again: the renderer keeps the pixels
++    // it started with.  The parent's count, this item can be letterboxed
++    Q_PROPERTY(bool fits READ fits NOTIFY fitsChanged)
+ public:
+     constexpr static std::string_view CACHE_DIR { wallpaper::platform::kRendererCacheDir };
+     static std::string                GetDefaultCachePath();
+@@ -327,6 +330,8 @@ protected:
+     void mouseReleaseEvent(QMouseEvent* event) override;
+     void mouseMoveEvent(QMouseEvent* event) override;
+     void hoverMoveEvent(QHoverEvent* event) override;
++    void geometryChange(const QRectF& now, const QRectF& before) override;
++    void itemChange(ItemChange change, const ItemChangeData& data) override;
+ 
+ public slots:
+     void resizeFb();
+@@ -357,6 +362,7 @@ signals:
+     void volumeChanged();
+     void userPropertiesChanged();
+     void nativeAspectRatioChanged();
++    void fitsChanged();
+     void firstFrame();
+     // Emitted when SceneScript calls engine.openUserShortcut(name).  The main
+     // plugin's Scene.qml maps common media-control names to MPRIS actions;
+@@ -408,6 +414,9 @@ private:
+     QString     m_userProperties;
+     int         m_renderPixelWidth { 0 };
+     int         m_renderPixelHeight { 0 };
++    QSizeF      m_startPixels;
++    QSizeF      parentPixels() const;
++    bool        fits() const;
+     // Latches the GL-interop failure so a rebuilt scene graph node cannot
+     // stack a second recovery pane on top of the first.
+     bool m_glInitFailed { false };
+@@ -1067,6 +1076,9 @@ private:
      void  flushPendingLeaves(); // fires cursorLeave for layers past their deadline
      float m_sceneOrthoW { 1920.0f };
      float m_sceneOrthoH { 1080.0f };
@@ -160,7 +589,7 @@ index bb095dc..437427c 100644
      bool  m_sceneOrthoLoaded { false };
      float m_cursorSceneX { 0.0f }; // scene-space cursor X, updated on hover/drag
 diff --git a/src/backend_scene/src/Scene/include/Scene/Scene.h b/src/backend_scene/src/Scene/include/Scene/Scene.h
-index 28d652b..0d9e932 100644
+index 28d652b..fd6af55 100644
 --- a/src/backend_scene/src/Scene/include/Scene/Scene.h
 +++ b/src/backend_scene/src/Scene/include/Scene/Scene.h
 @@ -249,6 +249,9 @@ public:
@@ -173,6 +602,47 @@ index 28d652b..0d9e932 100644
      std::array<float, 3> clearColor { 1.0f, 1.0f, 1.0f };
      std::array<float, 3> ambientColor { 0.2f, 0.2f, 0.2f };
      std::array<float, 3> skylightColor { 0.3f, 0.3f, 0.3f };
+@@ -514,6 +517,17 @@ public:
+     std::vector<ScenePropertyScript>    propertyScripts;
+     std::vector<SceneShaderValueScript> shaderValueScripts;
+     std::vector<VideoTextureInfo>       videoTextures;
++    // How big the layers show their textures, in the scene's pixels.  Effects, particles
++    // and models can use the same ones, and nobody knows how big those get
++    struct ShownTexture {
++        double width { 0.0 };
++        double height { 0.0 };
++        i32    unknown { 0 };
++    };
++    std::unordered_map<std::string, ShownTexture> shownTextures;
++    // Nothing in it gets drawn smaller: a shader asks for pixels by their number, or
++    // it's 3D and the camera can get close
++    bool keepsSize { false };
+     // Populated by LoadMaterial when a pass's usertextures entry names a
+     // recognized system slot. Usually empty; at most 2 entries in practice
+     // (current + previous track art).
+diff --git a/src/backend_scene/src/Scene/include/Scene/SceneRenderTarget.h b/src/backend_scene/src/Scene/include/Scene/SceneRenderTarget.h
+index 1001383..9e428be 100644
+--- a/src/backend_scene/src/Scene/include/Scene/SceneRenderTarget.h
++++ b/src/backend_scene/src/Scene/include/Scene/SceneRenderTarget.h
+@@ -2,6 +2,8 @@
+ #include "SceneTexture.h"
+ #include "Core/Literals.hpp"
+ 
++#include <limits>
++
+ namespace wallpaper
+ {
+ 
+@@ -25,5 +27,9 @@ struct SceneRenderTarget {
+                            TextureFilter::LINEAR,
+                            TextureFilter::LINEAR };
+     Bind          bind {};
++    // How big one of its pixels is in the scene.  Only what says so may get smaller
++    double pixel { std::numeric_limits<double>::infinity() };
++    // How much of its size really gets drawn.  Shaders only know the whole size
++    double detail { 1.0 };
+ };
+ } // namespace wallpaper
 diff --git a/src/backend_scene/src/SceneWallpaper.cpp b/src/backend_scene/src/SceneWallpaper.cpp
 index d429c1a..e65cb2f 100644
 --- a/src/backend_scene/src/SceneWallpaper.cpp
@@ -211,7 +681,7 @@ index d429c1a..e65cb2f 100644
      return m_main_handler->getParallaxInfo();
  }
 diff --git a/src/backend_scene/src/SceneWallpaper.hpp b/src/backend_scene/src/SceneWallpaper.hpp
-index 5caaeff..9425fa8 100644
+index 5caaeff..c8f93e0 100644
 --- a/src/backend_scene/src/SceneWallpaper.hpp
 +++ b/src/backend_scene/src/SceneWallpaper.hpp
 @@ -239,6 +239,8 @@ public:
@@ -219,10 +689,395 @@ index 5caaeff..9425fa8 100644
      std::string                     getLayerInitialStatesJson() const;
      std::array<int32_t, 2>          getOrthoSize() const;
 +    // How much of it the screen shows, after the zoom and the crop
-+    std::array<float, 2>            getViewSize() const;
++    std::array<float, 2> getViewSize() const;
      // Camera-parallax config (enable / amount / mouse-influence) + camera
      // position in scene units.  Exposed so cursor hit-testing can mirror the
      // MVP parallax offset WPShaderValueUpdater applies to rendered quads.
+diff --git a/src/backend_scene/src/ShaderSourceScan.hpp b/src/backend_scene/src/ShaderSourceScan.hpp
+index c45e215..51a91c7 100644
+--- a/src/backend_scene/src/ShaderSourceScan.hpp
++++ b/src/backend_scene/src/ShaderSourceScan.hpp
+@@ -4,12 +4,15 @@
+ // whole source (sregex_iterator / repeated regex_search), which showed up as
+ // ~30% of scene-load time in profiles.  These versions return exactly what
+ // the regex walks returned; test_ShaderSourceScan.cpp pins that against the
+-// original regex code.
++// original regex code.  Only CountsPixels never was one, WPSceneParser asks it.
+ #include <algorithm>
++#include <cctype>
+ #include <cstddef>
+ #include <regex>
++#include <set>
+ #include <string>
+ #include <string_view>
++#include <vector>
+ 
+ namespace wallpaper
+ {
+@@ -109,4 +112,105 @@ void ForEachTextureSlotUniform(const std::string& src, Fn&& fn) {
+     }
+ }
+ 
++// Does this fragment shader count pixels?  Lines and blocks made that way come out
++// uneven when a layer is drawn smaller than the size its shader is told.  Dividing by
++// that size is harmless, it makes an offset, and so is a texture's width by its own
++// height, that's a shape.  Everything else may be counting.
++// No std::regex in here, a wallpaper could make that overflow the stack.
++// shortcut: code behind an #if that's off counts too, and what a vertex shader or most
++// functions make of the size goes unnoticed
++inline bool CountsPixels(std::string_view src) {
++    auto isWord = [](char c) {
++        return std::isalnum((unsigned char)c) || c == '_';
++    };
++    // Words and single characters, without spaces and comments
++    std::vector<std::string_view> t;
++    bool                          define = false;
++    for (std::size_t i = 0, end; i < src.size(); i = end) {
++        if (src.substr(i, 2) == "//") {
++            end = src.find('\n', i);
++        } else if (src.substr(i, 2) == "/*") {
++            end = src.find("*/", i + 2);
++            if (end != src.npos) end += 2;
++        } else {
++            for (end = i; end < src.size() && isWord(src[end]);) end++;
++            if (end == i) end++;
++            if (! std::isspace((unsigned char)src[i])) {
++                t.push_back(src.substr(i, end - i));
++                define |= t.back() == "define";
++            } else if (src[i] == '\n' && define) {
++                define = t.back() == "\\"; // goes on in the next line
++                if (! define) t.push_back(";");
++            }
++        }
++    }
++    auto at = [&t](std::size_t i) {
++        return i < t.size() ? t[i] : std::string_view();
++    };
++    auto isName = [&](std::size_t i) {
++        return ! at(i).empty() && isWord(at(i)[0]) && ! std::isdigit((unsigned char)at(i)[0]);
++    };
++    auto isSize = [&](std::size_t i) {
++        return (at(i).starts_with("g_Texture") && at(i).ends_with("Resolution")) ||
++               (at(i) == "g_Screen" && at(i + 2) != "z"); // z is its shape
++    };
++    std::set<std::string_view> steps { "g_TexelSize", "g_TexelSizeHalf" }; // 1 / size
++    // A step that goes into one of these comes out as one, "" are plain parentheses
++    const std::set<std::string_view> linear { "",       "float", "float1", "float2",   "float3",
++                                              "float4", "vec2",  "vec3",   "vec4",     "CASTF",
++                                              "CAST2",  "CAST3", "CAST4",  "min",      "max",
++                                              "abs",    "sqrt",  "clamp",  "saturate", "mix",
++                                              "lerp",   "length" };
++    struct Open {
++        std::string_view call;
++        bool             divisor { false }; // is it divided by what's in there?
++        bool             keeps { true };    // is a step in there one outside too?
++        bool             sum { false };     // uv + step is a place, not a step
++    };
++    std::vector<Open> open { {} };         // the statement and its open parentheses
++    std::size_t       variable = t.size(); // the one that gets assigned, or none
++    for (std::size_t i = 0; i < t.size(); i++) {
++        const auto w       = t[i];
++        const bool divides = (at(i - 1) == "/") != open.back().divisor;
++        const bool keeps   = open.back().keeps && ! open.back().sum && isName(variable);
++        if (w == ";" || w == "{" || w == "}" || w == "define") {
++            open     = { {} };
++            variable = w == "define" ? i + 1 : t.size();
++        } else if (w == "=") {
++            if (at(i - 1) == "/") open.back().divisor = ! open.back().divisor;
++            variable = at(i - 1) == "/" || at(i - 1) == "*" ? i - 2 : i - 1;
++            if (at(variable - 1) == ".") variable -= 2;
++        } else if (w == ",") {
++            open.back().sum = false;
++            if (open.back().call.ends_with("mod")) open.back().divisor = true; // floor(a / b)
++        } else if (w == "+" || w == "-") {
++            open.back().sum = true;
++        } else if (w == "(") {
++            const auto call = isName(i - 1) && at(i - 2) != "define" ? at(i - 1) : at(t.size());
++            const bool by   = at(call.empty() ? i - 1 : i - 2) == "/";
++            const bool same = linear.count(call);
++            open.push_back({ call,
++                             same ? by != open.back().divisor : call == "ApplyCompositeOffset",
++                             same && open.back().keeps && ! open.back().sum });
++        } else if (w == ")") {
++            if (open.size() > 1) open.pop_back();
++        } else if (isSize(i) && at(i - 2) != "uniform") {
++            const std::size_t end = i + (at(i + 1) == "." ? 3 : 1);
++            if (at(i - 1) != "/" && at(end) == "/" && at(end + 1) == w && isSize(end + 1))
++                i = end + 1;
++            else if (! divides)
++                return true;
++            else if (keeps)
++                steps.insert(at(variable));
++        } else if (steps.count(w)) {
++            if (divides) return true;
++            if (keeps) steps.insert(at(variable)); // the size of a block
++        } else if (w == "gl_FragCoord" || w == "gl_Position" || w == "texelFetch" ||
++                   w == "texLoad2D" || w == "textureSize") {
++            return true;
++        }
++    }
++    return false;
++}
++
+ } // namespace wallpaper
+diff --git a/src/backend_scene/src/Test/test_ShaderSourceScan.cpp b/src/backend_scene/src/Test/test_ShaderSourceScan.cpp
+index 02939d2..c484824 100644
+--- a/src/backend_scene/src/Test/test_ShaderSourceScan.cpp
++++ b/src/backend_scene/src/Test/test_ShaderSourceScan.cpp
+@@ -22,6 +22,7 @@ using namespace wallpaper;
+ // leading spaces/tabs and a tab after the keyword.  Every scan must agree with
+ // them on every input, since their results decide where includes are pasted
+ // and which stage inputs/outputs and texture slots a shader is linked with.
++// CountsPixels has no regex to agree with, only its own cases at the end.
+ namespace
+ {
+ class MemFs : public fs::Fs {
+@@ -294,4 +295,84 @@ TEST_SUITE("ShaderSourceScan") {
+             CHECK(res.ok);
+         }
+     }
++
++    TEST_CASE("CountsPixels: dividing by a size is harmless, everything else may count") {
++        for (const char* src : {
++                 "vec2 cell = floor(v_TexCoord * g_Texture0Resolution.xy);",
++                 "float l = sin(v_TexCoord.y * g_Texture0Resolution.y * u_count);",
++                 "vec2 p = uv * vec2(g_Texture0Resolution.x, g_Texture0Resolution.y);",
++                 "vec2 p = g_Texture0Resolution.xy * v_TexCoord.xy;",
++                 "vec2 res = g_Texture0Resolution.xy;",
++                 "vec2 cells = g_Texture0Resolution.xy / u_size;",
++                 "#define iResolution g_Texture0Resolution\nvec2 p = uv * iResolution.xy;",
++                 "vec2 px = 1.0 / g_Texture0Resolution.xy; float row = floor(uv.y / px.y);",
++                 "vec2 px; px.y = 1.0 / g_Texture0Resolution.y; float row = floor(uv.y / px.y);",
++                 "vec2 px = u_size / g_Texture0Resolution.xy; uv = floor(uv / px) * px;",
++                 "vec2 px = 1.0 / g_Texture0Resolution.xy; vec2 b = px * 4.0; uv = floor(uv / b);",
++                 "vec2 cell = floor(uv / (1.0 / g_Texture0Resolution.xy));",
++                 "vec2 cell = floor(uv / (u_size * (1.0 / g_Texture0Resolution.xy)));",
++                 "float row = floor(v_TexCoord.y * g_Screen.y);",
++                 "vec2 cell = floor(v_TexCoord / g_TexelSize);",
++                 "vec2 m = uv * g_Texture0Resolution.xy / g_Texture1Resolution.xy;",
++                 "screenUV *= g_Screen.xy / g_Texture8Resolution.xy;",
++                 "float l = step(mod(uv.y, 2.0 / g_Texture0Resolution.y), u_width);",
++                 "vec2 px = 1.0 / g_Texture0Resolution.xy; uv -= fmod(uv, px);",
++                 "vec2 px = 1.0 / g_Texture0Resolution.xy; uv /= px; uv = floor(uv) * px;",
++                 "uv /= 4.0 / g_Texture0Resolution.xy; uv = floor(uv);",
++                 "vec2 b = u_size; b /= g_Texture0Resolution.xy; uv = floor(uv / b);",
++                 "vec2 b = vec2(g_TexelSize.x * 4.0, g_TexelSize.y * 2.0); uv = floor(uv / b);",
++                 "#define PX (1.0 / g_Texture0Resolution.xy)\nvec2 cell = floor(uv / PX);",
++                 "float l = 1.0 / sin(uv.y / g_TexelSize.y);",
++                 "float2 b = float2(4.0 / g_Texture0Resolution.x, 0.1); uv = floor(uv / b);",
++                 "vec2 b = lerp(g_TexelSize, g_TexelSize * 8.0, u_a); uv = floor(uv / b);",
++                 "vec2 cell = floor(uv / clamp(4.0 / g_Texture0Resolution.xy, 0.001, 1.0));",
++                 "vec2 b = vec2(u_a + 1.0, 4.0 / g_Texture0Resolution.y); uv = floor(uv / b);",
++                 "float row = floor(uv.y * g_Screen.x / g_Screen.z);",
++                 "x = floor(uv.x / (1.0 / g_Texture0Resolution.x / g_Texture0Resolution.y));",
++                 "#define PX \\\r\n (1.0 / g_Texture0Resolution.xy)\r\nvec2 cell = floor(uv / PX);",
++                 "gl_FragColor = c * mod(gl_FragCoord.x, 2.0);",
++                 "float d = texLoad2D(g_Texture3, uv, g_Texture3Resolution.xy).r;",
++             }) {
++            CAPTURE(src);
++            CHECK(CountsPixels(src));
++        }
++        for (const char* src : {
++                 "",
++                 "uniform vec4 g_Texture0Resolution;",
++                 "vec2 px = 1.0 / g_Texture0Resolution.xy; c = texSample2D(g_Texture0, uv + px);",
++                 "vec2 px = 1.0 / g_Texture0Resolution.xy; vec2 b = uv + px; a = 1.0 / b.x;",
++                 "vec2 px = 1.0 / g_Texture0Resolution.xy; c = tex(2.0 * px); c.rgb = c.rgb / c.a;",
++                 "vec2 f() { return 1.0 / g_Texture0Resolution.xy; } uv = uv / vec2(4.0, 2.0);",
++                 "c = tex(uv + 1.0 / g_Texture0Resolution.xy); c.rgb = c.rgb / c.a;",
++                 "float a = 1.0 / tex(uv + 1.0 / g_Texture0Resolution.xy).a;",
++                 "vec2 b = u_blur; b /= g_Texture0Resolution.xy; c = tex(uv + b);",
++                 "vec2 p = uv + vec2(g_TexelSize.x, 0.0); float a = atan(p.y / p.x);",
++                 "vec4 c = tex(vec2(g_TexelSize.x, 0.0)); c.rgb = c.rgb / c.a;",
++                 "vec2 p = uv + 1.0 / g_Texture0Resolution.xy; float a = atan(p.y / p.x);",
++                 "#define N 16.0\nuniform vec2 g_TexelSize;\nvoid main() { c = c / N; }",
++                 "vec2 f() {\n#define N 8.0\nreturn 1.0 / g_Texture0Resolution.xy; } c = c / N;",
++                 "vec2 texel = vec2(1.0, 0.0) / g_Texture5Resolution.xy;",
++                 "float aspect = (g_Texture0Resolution.x / g_Texture0Resolution.y);",
++                 "float mask = v_TexCoord.x * g_Texture1Resolution.z / g_Texture1Resolution.x;",
++                 "float shape = g_Screen.x / g_Screen.y;",
++                 "normal.xy = normal.xy * vec2(0.15, 0.15 * g_Screen.z);",
++                 "c = texSample2D(g_Texture0, ApplyCompositeOffset(uv, g_Texture0Resolution.xy));",
++                 "float soft = 15 / min(g_Texture0Resolution.x, g_Texture0Resolution.y);",
++                 "float soft = 15 / max(1.0, length(g_Texture0Resolution.xy));",
++                 "vec2 p = v_TexCoord.xy / (g_Texture0Resolution.x / 2) / u_scale * 1000;",
++                 "// vec2 cell = floor(v_TexCoord * g_Texture0Resolution.xy);",
++                 "/* gl_FragCoord */ float a = 1.0;",
++             }) {
++            CAPTURE(src);
++            CHECK_FALSE(CountsPixels(src));
++        }
++    }
++
++    TEST_CASE("CountsPixels: a wallpaper can't overflow the stack or take forever") {
++        const std::size_t n = 1000000;
++        CHECK_FALSE(CountsPixels("float b =" + std::string(n, ' ') + "2.0;"));
++        CHECK_FALSE(CountsPixels("float b = " + std::string(n, 'a') + ";"));
++        CHECK_FALSE(CountsPixels(std::string(n, '(')));
++        CHECK_FALSE(CountsPixels("/*" + std::string(n, '*')));
++    }
+ }
+diff --git a/src/backend_scene/src/Test/test_WPSceneParse.cpp b/src/backend_scene/src/Test/test_WPSceneParse.cpp
+index fa4d34d..f5a3ccb 100644
+--- a/src/backend_scene/src/Test/test_WPSceneParse.cpp
++++ b/src/backend_scene/src/Test/test_WPSceneParse.cpp
+@@ -62,6 +62,7 @@
+ #include <fstream>
+ #include <iterator>
+ #include <atomic>
++#include <cmath>
+ #include <cstdint>
+ #include <cstring>
+ #include <filesystem>
+@@ -1179,6 +1180,80 @@ TEST_SUITE("WPSceneParser::Parse (end-to-end)") {
+         CHECK(effLayer->IsOffscreen() == false);
+     }
+ 
++    TEST_CASE("E2E: only what has a known size may be drawn smaller") {
++        ensureGlslangInit();
++        auto vfs   = makeIsolatedLinkVfs({
++            { "/materials/pic.tex", makeSolidRgba8Tex(4, 2) },
++            { "/materials/_pic.json",
++              R"({ "passes": [{ "shader": "_s", "blending": "translucent",
++                                "textures": ["pic"] }] })" },
++            { "/models/_pic.json",
++              R"({ "material": "materials/_pic.json", "width": 400, "height": 200 })" },
++        });
++        auto layer = [](int id, const std::string& more, const std::string& pass = "") {
++            return R"({ "origin": "0 0 0", "angles": "0 0 0", "visible": true, "id": )" +
++                   std::to_string(id) + R"(, "name": "l)" + std::to_string(id) + "\", " + more +
++                   R"(, "effects": [{ "id": 9, "name": "tint", "visible": true,
++                                      "file": "effects/tint.json", "passes": [)" +
++                   pass + "] }] }";
++        };
++        auto parse = [&](const std::string& objects) {
++            audio::SoundManager sm;
++            WPUserProperties    props {};
++            WPSceneParser       parser;
++            auto scene = parser.Parse("scene_known_size",
++                                      R"({ "general": { "clearcolor": "0 0 0",
++                                  "orthogonalprojection": { "width": 1280, "height": 720 } },
++                     "objects": [)" + objects +
++                                          "] }",
++                                      *vfs,
++                                      sm,
++                                      props);
++            REQUIRE(scene != nullptr);
++            return scene;
++        };
++        auto pixel = [](const auto& scene) {
++            return scene->renderTargets.at(scene->nodeEffectLayerMap.at(1)->FirstTarget()).pixel;
++        };
++        const std::string pic   = R"("image": "models/_pic.json", "scale": )";
++        const std::string plain = R"("image": "models/_plain.json", "scale": "1 1 1")";
++
++        auto twice = parse(layer(1, pic + R"("2 2 1")"));
++        CHECK(pixel(twice) == doctest::Approx(2.0));
++        CHECK(twice->shownTextures.at("pic").width == doctest::Approx(800.0));
++        CHECK(twice->shownTextures.at("pic").height == doctest::Approx(400.0));
++        CHECK(twice->shownTextures.at("pic").unknown == 0);
++        // Small ones may still grow
++        CHECK(pixel(parse(layer(1, pic + R"("0.5 0.5 1")"))) == doctest::Approx(1.0));
++        CHECK(pixel(parse(layer(2, plain + R"(, "parent": -1)") + "," +
++                          layer(1, pic + R"("1 1 1")"))) == doctest::Approx(1.0));
++
++        const std::string grows = R"("1 1 1", "alpha": { "value": 1, "script": )";
++        for (const std::string& objects : {
++                 layer(1, pic + R"({ "value": "1 1 1", "script": "" })"),
++                 layer(1, pic + grows + R"("thisLayer.scale = v;" })"),
++                 layer(1, pic + R"("1 1 1")") + "," +
++                     layer(2, pic + grows + R"("thisScene.getLayer('l1').scale = v;" })"),
++                 layer(1, pic + R"("1 1 1")") + "," +
++                     layer(2, plain, R"({ "textures": [null, "_rt_imageLayerComposite_1_a"] })"),
++             }) {
++            CAPTURE(objects);
++            auto scene = parse(objects);
++            CHECK(std::isinf(pixel(scene)));
++            CHECK(scene->shownTextures.at("pic").unknown > 0);
++        }
++        // An effect of another layer may show it at any size, and so may a script that
++        // makes layers
++        CHECK(parse(layer(1, pic + R"("1 1 1")") + "," +
++                    layer(2, plain, R"({ "textures": [null, "pic"] })"))
++                  ->shownTextures.at("pic")
++                  .unknown == 1);
++        CHECK(parse(layer(2, plain + R"(, "alpha": { "value": 1, "script":
++                                         "thisScene.createLayer('models/_pic.json');" })"))
++                  ->shownTextures.at("pic")
++                  .unknown > 0);
++    }
++
+     TEST_CASE("E2E: plain child of an effect parent inherits the parent world") {
+         // A parent image with its OWN non-compose effect has its worldNode
+         // reset to identity for the base capture pass (a-2 above).  A plain
+diff --git a/src/backend_scene/src/Test/test_WPScriptEffectTargetScan.cpp b/src/backend_scene/src/Test/test_WPScriptEffectTargetScan.cpp
+index f266a34..9f932f8 100644
+--- a/src/backend_scene/src/Test/test_WPScriptEffectTargetScan.cpp
++++ b/src/backend_scene/src/Test/test_WPScriptEffectTargetScan.cpp
+@@ -240,4 +240,46 @@ TEST_SUITE("WPScriptEffectTargetScan") {
+         collectScriptEffectTargets(json::object(), set);
+         CHECK_FALSE(set.contains(1, "x"));
+     }
++
++    TEST_CASE("a script that sets a scale marks every layer it can reach") {
++        auto targets = [](const std::string& script) {
++            auto j = json::parse(R"({"objects": [{"id": 5, "name": "A", "alpha": {}}]})");
++            j["objects"][0]["alpha"]["script"] = script;
++            ScriptEffectTargetSet set;
++            collectScriptScaleTargets(j, set);
++            return set;
++        };
++        for (const char* own : { "thisLayer.scale = new Vec3(2);",
++                                 "thisLayer['scale'] = v;",
++                                 "Object.assign(thisLayer, { scale: v });",
++                                 "bars.push(thisScene.createLayer('models/bar.json'));"
++                                 "bars[0].scale = v; thisScene.getLayerIndex(thisLayer);" }) {
++            CAPTURE(own);
++            auto set = targets(own);
++            CHECK(set.contains(5, "A"));
++            CHECK_FALSE(set.contains(6, "B"));
++        }
++        for (const char* named : { "thisScene.getLayer('B').scale = v;",
++                                   "var l = thisScene.getLayer( \"B\" ); l.scale.x = 2;" }) {
++            CAPTURE(named);
++            auto set = targets(named);
++            CHECK(set.contains(6, "B"));
++            CHECK_FALSE(set.contains(7, "C"));
++        }
++        for (const std::string& any : { std::string("thisScene.getLayer(name).scale = v;"),
++                                        std::string("thisScene.getLayer('bar' + i).scale = v;"),
++                                        std::string("thisLayer.getParent().scale = v;"),
++                                        std::string("thisLayer.getRoot().scale = v;"),
++                                        std::string("shared.logo.scale = v;"),
++                                        std::string("l.scale = v; getLayer('") + "B",
++                                        "l.scale = v; getLayer(" + std::string(1000000, ' ') }) {
++            CAPTURE(any.substr(0, 60));
++            CHECK(targets(any).contains(7, "C"));
++        }
++        // The comment is from Wallpaper Engine's editor, and shared is for numbers too
++        CHECK_FALSE(
++            targets("/** @param {Vec3} value - for property 'scale' */\n"
++                    "export function update(value) { value.x = shared.bass; return value; }")
++                .contains(7, "C"));
++    }
+ }
+diff --git a/src/backend_scene/src/VideoTextureDecoder.cpp b/src/backend_scene/src/VideoTextureDecoder.cpp
+index 03a0594..4b66aac 100644
+--- a/src/backend_scene/src/VideoTextureDecoder.cpp
++++ b/src/backend_scene/src/VideoTextureDecoder.cpp
+@@ -77,6 +77,12 @@ bool VideoTextureDecoder::initMpv(std::string* outError) {
+     mpv_set_option_string(m_mpv, "terminal", "no");
+     mpv_set_option_string(m_mpv, "msg-level", "all=warn");
+     mpv_set_option_string(m_mpv, "hwdec", "vaapi");
++    // It only has to make them smaller, and its better scalers take longer
++    // than drawing the rest of the scene
++    mpv_set_option_string(m_mpv, "profile", "fast,sw-fast");
++    // Fill the whole texture.  A smaller one is never exactly the video's shape,
++    // and mpv would leave a black line at the edge
++    mpv_set_option_string(m_mpv, "keepaspect", "no");
+ 
+     if (mpv_initialize(m_mpv) < 0) {
+         setError(outError, "VideoTextureDecoder: mpv_initialize failed");
 diff --git a/src/backend_scene/src/Vulkan/vulkan_wrapper.cpp b/src/backend_scene/src/Vulkan/vulkan_wrapper.cpp
 index 35954dd..13f417c 100644
 --- a/src/backend_scene/src/Vulkan/vulkan_wrapper.cpp
@@ -284,10 +1139,47 @@ index 35954dd..13f417c 100644
          return std::nullopt;
      }
 diff --git a/src/backend_scene/src/VulkanRender/CustomShaderPass.cpp b/src/backend_scene/src/VulkanRender/CustomShaderPass.cpp
-index c81e3ab..edc85b7 100644
+index c81e3ab..582a41f 100644
 --- a/src/backend_scene/src/VulkanRender/CustomShaderPass.cpp
 +++ b/src/backend_scene/src/VulkanRender/CustomShaderPass.cpp
-@@ -1984,6 +1984,8 @@ void CustomShaderPass::execute(const Device& device, RenderingResources& rr) {
+@@ -429,6 +429,20 @@ static void UpdateUniform(StagingBuffer* buf, const StagingBufferRef& bufref,
+     buf->writeToBuf(bufref, value_u8, offset);
+ }
+ 
++// Every frame of a video also goes through main memory, 33 MB for a 4K one
++static void ShrinkVideo(wallpaper::Image& image, double detail) {
++    if (detail >= 1.0 || image.slots.size() != 1 || image.slots[0].mipmaps.empty()) return;
++    auto& [width, height, mipmaps] = image.slots[0];
++    if (width != image.header.width || height != image.header.height) return;
++    width = image.header.width = WithDetail(width, detail);
++    height = image.header.height = WithDetail(height, detail);
++    // The black frame that's in there until the video starts is big enough
++    mipmaps.resize(1);
++    mipmaps[0].width  = width;
++    mipmaps[0].height = height;
++    mipmaps[0].size   = (wallpaper::isize)width * height * 4;
++}
++
+ // prepare()/execute() record real Vulkan command buffers against a live
+ // Device -- there is no host-only path through either function, so this
+ // file's own coverage stays low regardless of extraction.  The decisions
+@@ -588,6 +602,15 @@ void CustomShaderPass::prepare(Scene& scene, const Device& device, RenderingReso
+         } else {
+             auto image = scene.imageParser->Parse(tex_name);
+             if (image) {
++                if (auto shown = scene.shownTextures.find(tex_name);
++                    image->header.isVideoTexture && shown != scene.shownTextures.end() &&
++                    shown->second.unknown == 0)
++                    ShrinkVideo(
++                        *image,
++                        ScreenDetail(scene,
++                                     device.out_extent(),
++                                     std::max(shown->second.width / image->header.width,
++                                              shown->second.height / image->header.height)));
+                 img_slots = device.tex_cache().CreateTex(*image);
+                 // Record video textures for frame decoding. Multiple passes
+                 // may sample the same MP4 (e.g. 3276911872 has 8+ layers
+@@ -1984,6 +2007,8 @@ void CustomShaderPass::execute(const Device& device, RenderingResources& rr) {
          .pClearValues    = clear_values,
      };
      if (opens) cmd.BeginRenderPass(pass_begin_info, VK_SUBPASS_CONTENTS_INLINE);
@@ -296,6 +1188,53 @@ index c81e3ab..edc85b7 100644
  
      cmd.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, *pipeline_to_bind.handle);
      VkViewport viewport {
+diff --git a/src/backend_scene/src/VulkanRender/PassCommon.hpp b/src/backend_scene/src/VulkanRender/PassCommon.hpp
+index d45759e..92a8360 100644
+--- a/src/backend_scene/src/VulkanRender/PassCommon.hpp
++++ b/src/backend_scene/src/VulkanRender/PassCommon.hpp
+@@ -2,20 +2,40 @@
+ #include "Vulkan/Instance.hpp"
+ #include "Type.hpp"
+ #include "Vulkan/TextureCache.hpp"
++#include "Scene/Scene.h"
+ #include "Scene/SceneRenderTarget.h"
+ // SetBlend / SetAttachmentLoadOp moved to PassBlendFactors.hpp so unit tests
+ // in src/Test/ can exercise them without pulling in Instance/TextureCache.
+ #include "VulkanRender/PassBlendFactors.hpp"
+ 
++#include <algorithm>
++#include <cmath>
++
+ namespace wallpaper
+ {
+ namespace vulkan
+ {
+ 
++// How much of its size something needs to look good on the screen, when one of its
++// pixels is this big in the scene.  A scene made for 4K takes four times as long
++// as it has to on a 1080p one.  The margin is for layers that don't sit exactly
++// on the screen's pixels, those get blurry without it
++inline double ScreenDetail(const Scene& scene, const VkExtent2D& screen, double pixel) {
++    if (scene.keepsSize) return 1.0;
++    constexpr double margin  = 1.25;
++    const double     density = std::max((double)screen.width / std::max(scene.ortho[0], 1),
++                                        (double)screen.height / std::max(scene.ortho[1], 1));
++    return std::min(1.0, margin * scene.zoom * density * pixel);
++}
++
++inline i32 WithDetail(i32 size, double detail) {
++    return std::max((i32)std::lround(size * detail), 1);
++}
++
+ inline TextureKey ToTexKey(wallpaper::SceneRenderTarget rt) {
+     return TextureKey {
+-        .width        = rt.width,
+-        .height       = rt.height,
++        .width        = WithDetail(rt.width, rt.detail),
++        .height       = WithDetail(rt.height, rt.detail),
+         .usage        = {},
+         .format       = rt.format,
+         .sample       = rt.sample,
 diff --git a/src/backend_scene/src/VulkanRender/Resource.hpp b/src/backend_scene/src/VulkanRender/Resource.hpp
 index fbb3708..bb21b18 100644
 --- a/src/backend_scene/src/VulkanRender/Resource.hpp
@@ -324,10 +1263,18 @@ index fbb3708..bb21b18 100644
      vvk::Fence fence_frame; // used by offscreen path
  
 diff --git a/src/backend_scene/src/VulkanRender/VulkanRender.cpp b/src/backend_scene/src/VulkanRender/VulkanRender.cpp
-index 58e059a..f7f0504 100644
+index 58e059a..e470f94 100644
 --- a/src/backend_scene/src/VulkanRender/VulkanRender.cpp
 +++ b/src/backend_scene/src/VulkanRender/VulkanRender.cpp
-@@ -78,9 +78,16 @@ static_assert(vk_wait_time == 10'000'000'000ull);
+@@ -42,6 +42,7 @@
+ #include "SkyboxPass.hpp"
+ #include "CopyPass.hpp"
+ #include "Resource.hpp"
++#include "PassCommon.hpp"
+ #include "VulkanRender/PassCacheAlias.hpp"
+ #include "VulkanRender/PassMerge.hpp"
+ #include "VulkanRender/PauseEvictPolicy.hpp"
+@@ -78,9 +79,16 @@ static_assert(vk_wait_time == 10'000'000'000ull);
  // and a staging slot inside m_dyn_buf (GPU buffer stays shared — intra-
  // queue ordering serialises the copies).
  constexpr uint32_t kFramesInFlight = 2;
@@ -346,7 +1293,7 @@ index 58e059a..f7f0504 100644
  
  // Like vvk's VVK_CHECK_ACT but also sets m_device_lost on VK_ERROR_DEVICE_LOST,
  // so the caller's frame bails out through the device-lost recovery path.
-@@ -1092,7 +1099,12 @@ bool VulkanRender::Impl::initRes() {
+@@ -1092,7 +1100,11 @@ bool VulkanRender::Impl::initRes() {
          VVK_CHECK_BOOL_RE(pool.Allocate(vk_command_num, VK_COMMAND_BUFFER_LEVEL_PRIMARY, m_cmds));
          m_upload_cmd = vvk::CommandBuffer(m_cmds[0], m_device->handle().Dispatch());
          for (uint32_t i = 0; i < kFramesInFlight; ++i) {
@@ -354,8 +1301,7 @@ index 58e059a..f7f0504 100644
 +            auto& blocks = m_rendering_resources[i].blocks;
 +            blocks.clear();
 +            for (uint32_t k = 0; k < kMaxBlocks; ++k)
-+                blocks.emplace_back(m_cmds[1 + i * kMaxBlocks + k],
-+                                    m_device->handle().Dispatch());
++                blocks.emplace_back(m_cmds[1 + i * kMaxBlocks + k], m_device->handle().Dispatch());
 +            m_render_cmds[i] = blocks[0];
          }
      }
@@ -429,7 +1375,16 @@ index 58e059a..f7f0504 100644
              return m_device->graphics_queue().handle.Submit(sub_info, *rr.fence_frame);
          }))
          return;
-@@ -1647,7 +1688,8 @@ void VulkanRender::Impl::UpdateCameraFillMode(wallpaper::Scene&   scene,
+@@ -1604,6 +1645,8 @@ void VulkanRender::Impl::setRenderTargetSize(Scene& scene, [[maybe_unused]] rg::
+         if (rt.bind.enable && rt.bind.screen) {
+             rt.width  = (i32)(rt.bind.scale * ext.width);
+             rt.height = (i32)(rt.bind.scale * ext.height);
++        } else if (! rt.bind.enable) {
++            rt.detail = ScreenDetail(scene, ext, rt.pixel);
+         }
+     }
+     for (auto& item : scene.renderTargets) {
+@@ -1647,7 +1690,8 @@ void VulkanRender::Impl::UpdateCameraFillMode(wallpaper::Scene&   scene,
      auto height = m_device->out_extent().height;
  
      if (width == 0) return;
@@ -439,7 +1394,7 @@ index 58e059a..f7f0504 100644
      double fboAspect = width / (double)height, sAspect = sw / sh;
      // "global" is normally always created, but an empty/malformed scene that
      // reaches fill-mode update would throw out_of_range from .at() onto the
-@@ -1707,6 +1749,8 @@ void VulkanRender::Impl::UpdateCameraFillMode(wallpaper::Scene&   scene,
+@@ -1707,6 +1751,8 @@ void VulkanRender::Impl::UpdateCameraFillMode(wallpaper::Scene&   scene,
      }
      gCam.Update();
      gPerCam.Update();
@@ -449,16 +1404,195 @@ index 58e059a..f7f0504 100644
  }
  
 diff --git a/src/backend_scene/src/WPSceneParser.cpp b/src/backend_scene/src/WPSceneParser.cpp
-index b884802..4631c1e 100644
+index b884802..76fd279 100644
 --- a/src/backend_scene/src/WPSceneParser.cpp
 +++ b/src/backend_scene/src/WPSceneParser.cpp
-@@ -1316,6 +1316,9 @@ void InitContext(ParseContext& context, fs::VFS& vfs, wpscene::WPScene& sc,
+@@ -16,6 +16,7 @@
+ #include "WPCommon.hpp"
+ #include "WPPropertyScriptExtract.hpp"
+ #include "ScriptEffectVisResolve.hpp"
++#include "ShaderSourceScan.hpp"
+ #include "WPScriptEffectTargetScan.hpp"
+ #include "UserPropEffectVisResolve.hpp"
+ #include "UserPropRuntimeUpdate.hpp"
+@@ -157,6 +158,9 @@ struct ParseContext {
+     // so it must not be composited through the pixel-space ortho overlay.
+     std::unordered_set<i32>      model_object_ids;
+     std::unordered_map<i32, i32> declared_parent;
++    // Ids of objects that get bigger later: a script or keyframes scale them, or
++    // they have to cover the whole screen
++    std::unordered_set<i32> scaled_later;
+ 
+     // Child-attachment world transform for puppet nodes: equals the node's own
+     // world * puppet.bone[0].transform (legacy — kept for fallback when a
+@@ -865,6 +869,7 @@ bool LoadMaterial(fs::VFS& vfs, const wpscene::WPMaterial& wpmat, Scene* pScene,
+ 
+     for (auto& unit : sd_units) {
+         unit.src = WPShaderParser::PreShaderSrc(vfs, unit.src, pWPShaderInfo, texinfos);
++        if (unit.stage == ShaderType::FRAGMENT && CountsPixels(unit.src)) pScene->keepsSize = true;
+     }
+ 
+     shader->default_uniforms = pWPShaderInfo->svs;
+@@ -1068,6 +1073,8 @@ bool LoadMaterial(fs::VFS& vfs, const wpscene::WPMaterial& wpmat, Scene* pScene,
+     for (uint i = 0; i < material.textures.size(); i++) {
+         if (! exists(sd_units.back().preprocess_info.active_tex_slots, i))
+             material.textures[i].clear();
++        // ParseImageObj takes back the ones that it knows
++        pScene->shownTextures[material.textures[i]].unknown++;
+     }
+ 
+     for (const auto& el : pWPShaderInfo->baseConstSvs) {
+@@ -1316,6 +1323,10 @@ void InitContext(ParseContext& context, fs::VFS& vfs, wpscene::WPScene& sc,
                           sc.general.clearcolor[2] };
      scene.ortho[0]   = sc.general.orthogonalprojection.width;
      scene.ortho[1]   = sc.general.orthogonalprojection.height;
 +    scene.zoom       = sc.general.zoom > 0.0f ? sc.general.zoom : 1.0f;
++    scene.keepsSize  = ! sc.general.isOrtho;
 +    scene.view[0]    = scene.ortho[0];
 +    scene.view[1]    = scene.ortho[1];
      context.ortho_w  = scene.ortho[0];
      context.ortho_h  = scene.ortho[1];
      LOG_INFO("Scene ortho: %dx%d (auto=%d) clearColor=(%.3f,%.3f,%.3f)",
+@@ -2391,6 +2402,22 @@ void refreshGroupWorldTransforms(ParseContext& context) {
+     }
+ }
+ 
++// How big one pixel of a layer is in the scene.  Small ones may still grow, and nobody
++// knows how big those get that scripts make, that scripts or keyframes scale, or that
++// other layers show.
++// shortcut: an effect that zooms in or a puppet's bone makes it blurry.  Look for those
++// when one turns up
++double LayerPixel(const ParseContext& context, i32 id) {
++    if (! context.declared_parent.count(id) ||
++        InheritsModelSpace(id, context.scaled_later, context.declared_parent) ||
++        context.link_reader_ids.count(id) || context.compose_dependency_ids.count(id))
++        return std::numeric_limits<double>::infinity();
++    auto it = context.original_world_transforms.find(id);
++    if (it == context.original_world_transforms.end()) return 1.0;
++    return std::max(
++        { 1.0, it->second.col(0).head<3>().norm(), it->second.col(1).head<3>().norm() });
++}
++
+ // The parts of an effect chain that genuinely differ between an image layer
+ // and a text layer.  Everything else about assembling one is identical, so
+ // both go through assembleEffects below.
+@@ -2819,6 +2846,7 @@ void assembleEffectChain(ParseContext& context, wpscene::WPImageObject& wpimgobj
+                     s       = std::min(s, 3.0f);
+                     auto sc = imgEffectLayer->FinalNode().Scale();
+                     imgEffectLayer->FinalNode().SetScale(sc * s);
++                    context.scaled_later.insert(wpimgobj.id);
+                     LOG_INFO("  rotation coverage: angle=%.1f° scale=%.3f",
+                              theta * 180.0f / 3.14159265f,
+                              s);
+@@ -2850,6 +2878,7 @@ void assembleEffectChain(ParseContext& context, wpscene::WPImageObject& wpimgobj
+             // and TextureCache::CreateImage stays in place — required if a
+             // future RT path ever enables multi-mip — but the per-pingpong
+             // opt-in here is off.
++            .pixel = LayerPixel(context, wpimgobj.id),
+         };
+         // Project layers recapture _rt_default, so bind their pingpong to the
+         // render output too — left at the authored size it runs the whole post
+@@ -3172,6 +3201,18 @@ void ParseImageObj(ParseContext& context, wpscene::WPImageObject& img_obj) {
+     // parent's bone[0] applies to a given child.
+     computeWorldTransformAndAttachments(context, wpimgobj, spImgNode.get(), puppet.get());
+ 
++    // How big does it show its textures?  If nobody can say, they stay unknown
++    if (const double pixel = LayerPixel(context, wpimgobj.id); std::isfinite(pixel)) {
++        const auto& ortho = context.scene->ortho;
++        const bool  full  = wpimgobj.fullscreen; // has no size of its own
++        for (const auto& name : mesh.Material()->textures) {
++            auto& shown  = context.scene->shownTextures[name];
++            shown.width  = std::max(shown.width, full ? ortho[0] : pixel * wpimgobj.size[0]);
++            shown.height = std::max(shown.height, full ? ortho[1] : pixel * wpimgobj.size[1]);
++            shown.unknown--;
++        }
++    }
++
+     if (hasEffect) {
+         assembleEffectChain(context,
+                             wpimgobj,
+@@ -4196,6 +4237,8 @@ void assembleTextEffectChain(ParseContext& context, const wpscene::WPTextObject&
+         .width      = static_cast<uint16_t>(canvas.texW),
+         .height     = static_cast<uint16_t>(canvas.texH),
+         .allowReuse = true,
++        // A canvas that hit the size cap has less than one pixel for each of the scene's
++        .pixel = LayerPixel(context, textObj.id) / canvas.pxPerUnit,
+     };
+     scene.renderTargets[effect_ppong_b] = scene.renderTargets.at(effect_ppong_a);
+ 
+@@ -4744,7 +4787,10 @@ void computeGroupWorldTransforms(ParseContext& context, const nlohmann::json& js
+     id_local.clear();
+     context.model_object_ids.clear();
+     context.declared_parent.clear();
++    context.scaled_later.clear();
+     context.id_authored_attachment.clear();
++    wek::ScriptEffectTargetSet scaled;
++    wek::collectScriptScaleTargets(json, scaled);
+     for (auto& obj : json.at("objects")) {
+         if (! obj.contains("id") || ! obj.at("id").is_number_integer()) continue;
+         i32 id  = obj.at("id").get<i32>();
+@@ -4754,6 +4800,11 @@ void computeGroupWorldTransforms(ParseContext& context, const nlohmann::json& js
+         context.declared_parent[id] = pid;
+         if (obj.contains("model") && ! obj.at("model").is_null())
+             context.model_object_ids.insert(id);
++        const bool named = obj.contains("name") && obj.at("name").is_string();
++        if (scaled.contains(id, named ? obj.at("name").get<std::string>() : "") ||
++            (obj.contains("scale") &&
++             (obj.at("scale").contains("script") || obj.at("scale").contains("animation"))))
++            context.scaled_later.insert(id);
+         std::array<float, 3> origin { 0, 0, 0 };
+         std::array<float, 3> scale { 1, 1, 1 };
+         std::array<float, 3> angles { 0, 0, 0 };
+diff --git a/src/backend_scene/src/WPScriptEffectTargetScan.hpp b/src/backend_scene/src/WPScriptEffectTargetScan.hpp
+index 0c95434..aba43fa 100644
+--- a/src/backend_scene/src/WPScriptEffectTargetScan.hpp
++++ b/src/backend_scene/src/WPScriptEffectTargetScan.hpp
+@@ -187,4 +187,48 @@ inline void collectScriptEffectTargets(const nlohmann::json&  sceneJson,
+     }
+ }
+ 
++// The same for scripts that set a scale, whichever property they run on:
++// which layers may get bigger later?  A script that finds layers in another way than by
++// a name that's written out may mean any of them.
++// No std::regex in here, a wallpaper could make that overflow the stack.
++inline void collectScriptScaleTargets(const nlohmann::json& sceneJson, ScriptEffectTargetSet& out) {
++    auto objs = sceneJson.find("objects");
++    if (objs == sceneJson.end() || ! objs->is_array()) return;
++
++    constexpr auto none = std::string::npos;
++    const char*    ws   = " \t\r\n";
++    for (const auto& obj : *objs) {
++        std::vector<std::string> scripts;
++        detail::gatherScripts(obj, scripts);
++        for (const auto& s : scripts) {
++            // Not just the word, the editor writes it into a comment of every scale script
++            bool scales = false;
++            for (const char* how : { ".scale", "'scale']", "\"scale\"]", "scale:" })
++                scales |= s.find(how) != none;
++            if (! scales) continue;
++            if (obj.contains("id") && obj["id"].is_number_integer())
++                out.ids.insert(obj["id"].get<i32>());
++            for (const char* way : { "getLayerByID",
++                                     "enumerateLayers",
++                                     "getChildren",
++                                     "getParent",
++                                     "getRoot",
++                                     "shared" })
++                if (s.find(way) != none) out.fallback = true;
++            for (usize at = s.find("getLayer"); at != none; at = s.find("getLayer", at + 1)) {
++                const usize open = s.find_first_not_of(ws, at + 8);
++                if (open == none || s[open] != '(') continue; // getLayerIndex and the like
++                const usize quote   = s.find_first_not_of(ws, open + 1);
++                const bool  literal = quote != none && (s[quote] == '\'' || s[quote] == '"');
++                const usize end     = literal ? s.find(s[quote], quote + 1) : none;
++                const usize close   = end != none ? s.find_first_not_of(ws, end + 1) : none;
++                if (close != none && s[close] == ')')
++                    out.names.insert(s.substr(quote + 1, end - quote - 1));
++                else
++                    out.fallback = true;
++            }
++        }
++    }
++}
++
+ } // namespace wek

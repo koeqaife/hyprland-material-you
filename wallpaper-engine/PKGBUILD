@@ -3,7 +3,7 @@
 # own, the one from the AUR would replace it otherwise
 pkgname=plasmayou-wallpaper-engine
 pkgver=1.6.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Wallpaper Engine wallpapers for KDE Plasma, with fixes for big ones and for several monitors"
 arch=('x86_64')
 url="https://github.com/CaptSilver/wallpaper-engine-kde-plugin"
@@ -14,7 +14,7 @@ conflicts=('wallpaper-engine-kde-plugin')
 source=("$pkgname::git+$url.git#commit=029f490588973bad69a73f9e2bd7e182a117f839"
         'fixes.patch')
 sha256sums=('SKIP'
-            'acefb6ac352e2f0e5bca15ed1563d655925ad44abb8826731541ccd8d307f5ff')
+            'a3752e8734508d5a852ddb3e46f59a79113cabbe0c037cb9c93cf66e298f90fb')
 
 depends=(
   'plasma-workspace>=6.8'
