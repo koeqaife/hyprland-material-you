@@ -1,0 +1,464 @@
+Fixes for CaptSilver's wallpaper-engine-kde-plugin and its renderer, under the
+same license as those, GPL-2.0:
+
+- A frame goes to the graphics card in blocks, one after the other, so big
+  wallpapers don't hold up everything else.
+- Several monitors no longer load Vulkan at the same moment, which crashed
+  plasmashell with NVIDIA's driver.
+- A wallpaper stops behind a window on its own monitor's desktop. Since Plasma
+  6.8 every monitor can be on another one.
+- The author's zoom is kept, so no edges show up when the camera shakes.
+- In 2D scenes clicks land where the pointer is, also with a zoom or on a
+  monitor with another shape than the scene.
+
+diff --git a/plugin/contents/ui/WindowModel.qml b/plugin/contents/ui/WindowModel.qml
+index 9c22f4e..6ac6fa0 100644
+--- a/plugin/contents/ui/WindowModel.qml
++++ b/plugin/contents/ui/WindowModel.qml
+@@ -62,7 +62,6 @@ https://github.com/KDE/plasma-workspace/blob/master/libtaskmanager/abstracttasks
+ Item {
+     id: wModel
+     property bool logging: false
+-    property var desktop: 0
+ 
+     property string activity
+     property var screenGeometry
+@@ -102,12 +101,11 @@ Item {
+         id: activityInfo 
+         // An activity switch moves no TasksModel row and emits no model
+         // signal (filterByActivity is off — see tasksModel below), so nothing
+-        // else notices it. Re-read both inputs of the pause decision and
+-        // re-run it here, or the wallpaper keeps deciding against the
+-        // activity that happened to be current when it loaded.
++        // else notices it. Re-read it and re-run the pause decision here, or
++        // the wallpaper keeps deciding against the activity that happened to
++        // be current when it loaded.
+         onCurrentActivityChanged: {
+             wModel.activity = this.currentActivity;
+-            wModel.desktop = virtualDesktopInfo.currentDesktop;
+             updateWindowsinfo();
+         }
+         Component.onCompleted: {
+@@ -115,22 +113,13 @@ Item {
+         }
+     }
+ 
+-    TaskManager.VirtualDesktopInfo { 
+-        id: virtualDesktopInfo 
+-        onCurrentDesktopChanged: {
+-            wModel.desktop = this.currentDesktop;
+-        }
+-        Component.onCompleted: {
+-            wModel.desktop = this.currentDesktop;
+-        }
+-    }
+     TaskManager.TasksModel {
+         id: tasksModel
+         sortMode: TaskManager.TasksModel.SortVirtualDesktop
+         groupMode: TaskManager.TasksModel.GroupDisabled
+ 
+-        virtualDesktop: wModel.desktop
+-        filterByVirtualDesktop: true
++        // Since Plasma 6.8 every screen can be on another desktop
++        filterByCurrentVirtualDesktop: true
+ 
+         screenGeometry: wModel.screenGeometry
+ 
+@@ -144,11 +133,6 @@ Item {
+         //filterByActivity: true
+ 
+         onActiveTaskChanged: updateWindowsinfo();
+-        onVirtualDesktopChanged: {
+-            if(wModel.logging)
+-                console.error(this.virtualDesktop, ':', this.screenGeometry)
+-            updateWindowsinfo();
+-        }
+     }
+ 
+     Connections {
+diff --git a/src/backend_scene/qml_helper/SceneBackend.cpp b/src/backend_scene/qml_helper/SceneBackend.cpp
+index 76ea93f..538e78b 100644
+--- a/src/backend_scene/qml_helper/SceneBackend.cpp
++++ b/src/backend_scene/qml_helper/SceneBackend.cpp
+@@ -2096,6 +2096,14 @@ static void flushJsConsole(QJSEngine* engine, const QJSValue& consoleObj, qint64
+     if (len > 0) engine->evaluate("console._buf = [];");
+ }
+ 
++float SceneObject::toSceneX(double x) const {
++    return m_sceneOrthoW / 2 + (x / width() - 0.5) * m_scene->getViewSize()[0];
++}
++
++float SceneObject::toSceneY(double y) const {
++    return m_sceneOrthoH / 2 + (0.5 - y / height()) * m_scene->getViewSize()[1];
++}
++
+ void SceneObject::mousePressEvent(QMouseEvent* event) {
+     if (m_cursorTargets.empty() || ! m_jsEngine) return;
+ 
+@@ -2106,11 +2114,11 @@ void SceneObject::mousePressEvent(QMouseEvent* event) {
+ #endif
+     m_mouseNx    = (float)(pos.x() / width());
+     m_mouseNy    = (float)(pos.y() / height());
+-    float sceneX = m_mouseNx * m_sceneOrthoW;
++    float sceneX = toSceneX(pos.x());
+     // Qt window Y is top-down; WE scene coords are Y-up (layer origins from
+     // scene.json grow upward from the bottom).  Flip so cursor tracking and
+     // AABB hit-testing both match layer origin convention.
+-    float sceneY = (1.0f - m_mouseNy) * m_sceneOrthoH;
++    float sceneY = toSceneY(pos.y());
+     // Widget pixels (top-down) for event.screenPosition — same units as
+     // engine.screenResolution, so script idioms reading both off the event
+     // can normalise without a second source of truth.
+@@ -2267,11 +2275,11 @@ void SceneObject::mouseReleaseEvent(QMouseEvent* event) {
+ #else
+     auto pos = event->localPos();
+ #endif
+-    float sceneX = (float)(pos.x() / width()) * m_sceneOrthoW;
++    float sceneX = toSceneX(pos.x());
+     // Qt window Y is top-down; WE scene coords are Y-up (layer origins from
+     // scene.json grow upward from the bottom).  Flip so cursor tracking and
+     // AABB hit-testing both match layer origin convention.
+-    float sceneY = (float)(1.0 - pos.y() / height()) * m_sceneOrthoH;
++    float sceneY = toSceneY(pos.y());
+     // Widget-pixel screen coords for event.screenPosition (top-down, shares
+     // units with engine.screenResolution).
+     m_cursorScreenX = (float)pos.x();
+@@ -2361,8 +2369,8 @@ void SceneObject::mouseMoveEvent(QMouseEvent* event) {
+     // so cwp flips Y while csp passes through.
+     m_mouseNx       = (float)(pos.x() / width());
+     m_mouseNy       = (float)(pos.y() / height());
+-    m_cursorSceneX  = m_mouseNx * m_sceneOrthoW;
+-    m_cursorSceneY  = (1.0f - m_mouseNy) * m_sceneOrthoH;
++    m_cursorSceneX  = toSceneX(pos.x());
++    m_cursorSceneY  = toSceneY(pos.y());
+     m_cursorScreenX = (float)pos.x();
+     m_cursorScreenY = (float)pos.y();
+ 
+@@ -2413,8 +2421,8 @@ void SceneObject::hoverMoveEvent(QHoverEvent* event) {
+     // so cwp flips Y while csp passes through.
+     m_mouseNx       = (float)(pos.x() / width());
+     m_mouseNy       = (float)(pos.y() / height());
+-    m_cursorSceneX  = m_mouseNx * m_sceneOrthoW;
+-    m_cursorSceneY  = (1.0f - m_mouseNy) * m_sceneOrthoH;
++    m_cursorSceneX  = toSceneX(pos.x());
++    m_cursorSceneY  = toSceneY(pos.y());
+     m_cursorScreenX = (float)pos.x();
+     m_cursorScreenY = (float)pos.y();
+ 
+diff --git a/src/backend_scene/qml_helper/SceneBackend.hpp b/src/backend_scene/qml_helper/SceneBackend.hpp
+index bb095dc..437427c 100644
+--- a/src/backend_scene/qml_helper/SceneBackend.hpp
++++ b/src/backend_scene/qml_helper/SceneBackend.hpp
+@@ -1067,6 +1067,9 @@ private:
+     void  flushPendingLeaves(); // fires cursorLeave for layers past their deadline
+     float m_sceneOrthoW { 1920.0f };
+     float m_sceneOrthoH { 1080.0f };
++    // Where a point of the widget is in the scene
++    float toSceneX(double x) const;
++    float toSceneY(double y) const;
+     // gates nativeAspectRatio: returns 0.0 until the parser fills the real ortho size
+     bool  m_sceneOrthoLoaded { false };
+     float m_cursorSceneX { 0.0f }; // scene-space cursor X, updated on hover/drag
+diff --git a/src/backend_scene/src/Scene/include/Scene/Scene.h b/src/backend_scene/src/Scene/include/Scene/Scene.h
+index 28d652b..0d9e932 100644
+--- a/src/backend_scene/src/Scene/include/Scene/Scene.h
++++ b/src/backend_scene/src/Scene/include/Scene/Scene.h
+@@ -249,6 +249,9 @@ public:
+     SceneCamera* activeCamera { nullptr };
+ 
+     i32                  ortho[2] { 1920, 1080 }; // w, h
++    float                zoom { 1.0f };
++    // How much of that the screen shows, for the pointer. The GUI thread reads it
++    std::atomic<float>   view[2] { 1920.0f, 1080.0f };
+     std::array<float, 3> clearColor { 1.0f, 1.0f, 1.0f };
+     std::array<float, 3> ambientColor { 0.2f, 0.2f, 0.2f };
+     std::array<float, 3> skylightColor { 0.3f, 0.3f, 0.3f };
+diff --git a/src/backend_scene/src/SceneWallpaper.cpp b/src/backend_scene/src/SceneWallpaper.cpp
+index d429c1a..e65cb2f 100644
+--- a/src/backend_scene/src/SceneWallpaper.cpp
++++ b/src/backend_scene/src/SceneWallpaper.cpp
+@@ -258,6 +258,12 @@ public:
+         return { 1920, 1080 };
+     }
+ 
++    std::array<float, 2> getViewSize() const {
++        auto scene = m_scene.load();
++        if (scene) return { scene->view[0], scene->view[1] };
++        return { 1920.0f, 1080.0f };
++    }
++
+     SceneWallpaper::ParallaxInfo getParallaxInfo() const {
+         SceneWallpaper::ParallaxInfo info;
+         auto                         scene = m_scene.load();
+@@ -905,8 +911,8 @@ private:
+                 auto* wpUpdater =
+                     static_cast<WPShaderValueUpdater*>(scene->shaderValueUpdater.get());
+                 auto mousePos = wpUpdater->GetMousePosition();
+-                scene->paritileSys->UpdateMouseControlPoints(mousePos,
+-                                                             { scene->ortho[0], scene->ortho[1] });
++                scene->paritileSys->UpdateMouseControlPoints(
++                    mousePos, { (int)scene->view[0], (int)scene->view[1] });
+             }
+ 
+             // Per-frame volumetric tick: recompute is_inside_this_frame from
+@@ -2582,6 +2588,8 @@ std::array<int32_t, 2> SceneWallpaper::getOrthoSize() const {
+     return m_main_handler->getOrthoSize();
+ }
+ 
++std::array<float, 2> SceneWallpaper::getViewSize() const { return m_main_handler->getViewSize(); }
++
+ SceneWallpaper::ParallaxInfo SceneWallpaper::getParallaxInfo() const {
+     return m_main_handler->getParallaxInfo();
+ }
+diff --git a/src/backend_scene/src/SceneWallpaper.hpp b/src/backend_scene/src/SceneWallpaper.hpp
+index 5caaeff..9425fa8 100644
+--- a/src/backend_scene/src/SceneWallpaper.hpp
++++ b/src/backend_scene/src/SceneWallpaper.hpp
+@@ -239,6 +239,8 @@ public:
+     std::optional<MediaTextureSlot> getMediaTextureSize(const std::string& textureKey) const;
+     std::string                     getLayerInitialStatesJson() const;
+     std::array<int32_t, 2>          getOrthoSize() const;
++    // How much of it the screen shows, after the zoom and the crop
++    std::array<float, 2>            getViewSize() const;
+     // Camera-parallax config (enable / amount / mouse-influence) + camera
+     // position in scene units.  Exposed so cursor hit-testing can mirror the
+     // MVP parallax offset WPShaderValueUpdater applies to rendered quads.
+diff --git a/src/backend_scene/src/Vulkan/vulkan_wrapper.cpp b/src/backend_scene/src/Vulkan/vulkan_wrapper.cpp
+index 35954dd..13f417c 100644
+--- a/src/backend_scene/src/Vulkan/vulkan_wrapper.cpp
++++ b/src/backend_scene/src/Vulkan/vulkan_wrapper.cpp
+@@ -1,8 +1,13 @@
+ #include "vvk/vulkan_wrapper.hpp"
+ 
++#include <mutex>
++
+ namespace
+ {
+-
++// Every screen has a render thread, and NVIDIA's Vulkan driver jumps to a null
++// pointer when two of them start it at once.  Its EGL driver would have started
++// it before, but that isn't loaded when the card is off or EGL is set to Mesa
++std::mutex loader_mutex;
+ }
+ 
+ namespace vvk
+@@ -154,6 +159,7 @@ bool Load(VkDevice device, DeviceDispatch& dld) noexcept {
+ }
+ 
+ void Destroy(VkInstance instance, const InstanceDispatch& dld) noexcept {
++    std::lock_guard lock(loader_mutex);
+     dld.vkDestroyInstance(instance, nullptr);
+ }
+ 
+@@ -253,7 +259,11 @@ VkResult Instance::Create(Instance& inst, const VkApplicationInfo& app_info,
+     };
+ 
+     VkInstance instance;
+-    VkResult   res = dld.vkCreateInstance(&ci, nullptr, &instance);
++    VkResult   res;
++    {
++        std::lock_guard lock(loader_mutex);
++        res = dld.vkCreateInstance(&ci, nullptr, &instance);
++    }
+     if (res == VK_SUCCESS) {
+         if (Proc(dld.vkDestroyInstance, dld, "vkDestroyInstance", instance))
+             inst = Instance(instance, dld);
+@@ -592,7 +602,8 @@ VkResult DeviceMemory::GetMemoryFdKHR(int* fd) const {
+ 
+ std::optional<std::vector<VkExtensionProperties>>
+ EnumerateInstanceExtensionProperties(const InstanceDispatch& dld) {
+-    uint32_t num;
++    std::lock_guard lock(loader_mutex);
++    uint32_t        num;
+     if (dld.vkEnumerateInstanceExtensionProperties(nullptr, &num, nullptr) != VK_SUCCESS) {
+         return std::nullopt;
+     }
+@@ -606,7 +617,8 @@ EnumerateInstanceExtensionProperties(const InstanceDispatch& dld) {
+ 
+ std::optional<std::vector<VkLayerProperties>>
+ EnumerateInstanceLayerProperties(const InstanceDispatch& dld) {
+-    uint32_t num;
++    std::lock_guard lock(loader_mutex);
++    uint32_t        num;
+     if (dld.vkEnumerateInstanceLayerProperties(&num, nullptr) != VK_SUCCESS) {
+         return std::nullopt;
+     }
+diff --git a/src/backend_scene/src/VulkanRender/CustomShaderPass.cpp b/src/backend_scene/src/VulkanRender/CustomShaderPass.cpp
+index c81e3ab..edc85b7 100644
+--- a/src/backend_scene/src/VulkanRender/CustomShaderPass.cpp
++++ b/src/backend_scene/src/VulkanRender/CustomShaderPass.cpp
+@@ -1984,6 +1984,8 @@ void CustomShaderPass::execute(const Device& device, RenderingResources& rr) {
+         .pClearValues    = clear_values,
+     };
+     if (opens) cmd.BeginRenderPass(pass_begin_info, VK_SUBPASS_CONTENTS_INLINE);
++    rr.in_render_pass = ! closes;
++    rr.block_pixels += uint64_t(outext.width) * outext.height;
+ 
+     cmd.BindPipeline(VK_PIPELINE_BIND_POINT_GRAPHICS, *pipeline_to_bind.handle);
+     VkViewport viewport {
+diff --git a/src/backend_scene/src/VulkanRender/Resource.hpp b/src/backend_scene/src/VulkanRender/Resource.hpp
+index fbb3708..bb21b18 100644
+--- a/src/backend_scene/src/VulkanRender/Resource.hpp
++++ b/src/backend_scene/src/VulkanRender/Resource.hpp
+@@ -3,6 +3,7 @@
+ #include "Vulkan/StagingBuffer.hpp"
+ #include "RenderDiagState.hpp"
+ #include <memory>
++#include <vector>
+ 
+ namespace wallpaper
+ {
+@@ -10,7 +11,13 @@ namespace vulkan
+ {
+ 
+ struct RenderingResources {
+-    vvk::CommandBuffer command;
++    vvk::CommandBuffer command; // the block that's being recorded
++
++    // see kBlockPixels
++    std::vector<vvk::CommandBuffer> blocks;
++    size_t                          block { 0 };
++    uint64_t                        block_pixels { 0 };
++    bool                            in_render_pass { false };
+ 
+     vvk::Fence fence_frame; // used by offscreen path
+ 
+diff --git a/src/backend_scene/src/VulkanRender/VulkanRender.cpp b/src/backend_scene/src/VulkanRender/VulkanRender.cpp
+index 58e059a..f7f0504 100644
+--- a/src/backend_scene/src/VulkanRender/VulkanRender.cpp
++++ b/src/backend_scene/src/VulkanRender/VulkanRender.cpp
+@@ -78,9 +78,16 @@ static_assert(vk_wait_time == 10'000'000'000ull);
+ // and a staging slot inside m_dyn_buf (GPU buffer stays shared — intra-
+ // queue ordering serialises the copies).
+ constexpr uint32_t kFramesInFlight = 2;
++// A big wallpaper takes 20 ms and more per frame, and the kernel only lets
++// others in between two submits.  So a frame is cut into blocks of about this
++// many pixels, and each is submitted when the one before is done.  Whoever
++// else wants to draw is in the queue by then and goes first.  Layers that
++// share a render pass stay in one block, and the last one takes the rest.
++constexpr uint64_t kBlockPixels = 4'000'000;
++constexpr uint32_t kMaxBlocks   = 256;
+ // 1 one-shot upload cmd (vertex_buf seeding at compile) + kFramesInFlight
+-// render cmds (one per in-flight slot).
+-constexpr uint32_t vk_command_num { 1 + kFramesInFlight };
++// times the blocks of a frame.
++constexpr uint32_t vk_command_num { 1 + kFramesInFlight * kMaxBlocks };
+ 
+ // Like vvk's VVK_CHECK_ACT but also sets m_device_lost on VK_ERROR_DEVICE_LOST,
+ // so the caller's frame bails out through the device-lost recovery path.
+@@ -1092,7 +1099,12 @@ bool VulkanRender::Impl::initRes() {
+         VVK_CHECK_BOOL_RE(pool.Allocate(vk_command_num, VK_COMMAND_BUFFER_LEVEL_PRIMARY, m_cmds));
+         m_upload_cmd = vvk::CommandBuffer(m_cmds[0], m_device->handle().Dispatch());
+         for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+-            m_render_cmds[i] = vvk::CommandBuffer(m_cmds[1 + i], m_device->handle().Dispatch());
++            auto& blocks = m_rendering_resources[i].blocks;
++            blocks.clear();
++            for (uint32_t k = 0; k < kMaxBlocks; ++k)
++                blocks.emplace_back(m_cmds[1 + i * kMaxBlocks + k],
++                                    m_device->handle().Dispatch());
++            m_render_cmds[i] = blocks[0];
+         }
+     }
+     for (uint32_t i = 0; i < kFramesInFlight; ++i) {
+@@ -1266,11 +1278,18 @@ void VulkanRender::Impl::drawFrame([[maybe_unused]] Scene& scene) {
+ }
+ 
+ bool VulkanRender::Impl::recordFramePasses(RenderingResources& rr, const char* label) {
+-    const VkResult begin_res = rr.command.Begin(VkCommandBufferBeginInfo {
++    const VkCommandBufferBeginInfo begin_info {
+         .sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+         .pNext = nullptr,
+         .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+-    });
++    };
++    rr.command        = rr.blocks[0];
++    rr.block          = 0;
++    rr.block_pixels   = 0;
++    rr.in_render_pass = false;
++    bool blocks_ok    = true;
++
++    const VkResult begin_res = rr.command.Begin(begin_info);
+     m_dyn_buf->recordUpload(rr.command);
+     runPassRecordLoop(PassRecordOps {
+                           .reset_frame_state =
+@@ -1283,8 +1302,17 @@ bool VulkanRender::Impl::recordFramePasses(RenderingResources& rr, const char* l
+                                   residencyStep(rr);
+                               },
+                           .execute_pass =
+-                              [this, &rr](VulkanPass& pass) {
++                              [&](VulkanPass& pass) {
+                                   pass.execute(*m_device, rr);
++                                  // only drawFrameOffscreen submits more than one
++                                  if (m_with_surface || rr.in_render_pass ||
++                                      rr.block_pixels < kBlockPixels ||
++                                      rr.block + 1 == rr.blocks.size())
++                                      return;
++                                  blocks_ok &= rr.command.End() == VK_SUCCESS;
++                                  rr.command      = rr.blocks[++rr.block];
++                                  rr.block_pixels = 0;
++                                  blocks_ok &= rr.command.Begin(begin_info) == VK_SUCCESS;
+                               },
+                       },
+                       m_passes,
+@@ -1293,7 +1321,7 @@ bool VulkanRender::Impl::recordFramePasses(RenderingResources& rr, const char* l
+                       m_first_frame,
+                       label);
+     const VkResult end_res = rr.command.End();
+-    if (! vulkan::detail::commandRecordSucceeded(begin_res, end_res)) {
++    if (! blocks_ok || ! vulkan::detail::commandRecordSucceeded(begin_res, end_res)) {
+         LOG_ERROR("command buffer recording failed: begin %s, end %s",
+                   vvk::ToString(begin_res),
+                   vvk::ToString(end_res));
+@@ -1580,6 +1608,19 @@ void VulkanRender::Impl::drawFrameOffscreen() {
+                 .signalSemaphoreCount = sync.signal_render_done ? 1u : 0u,
+                 .pSignalSemaphores    = sync.signal_render_done ? &signal_sem : nullptr,
+             };
++            // The image only matters to the last block
++            for (size_t k = 0; k < rr.block; ++k) {
++                VkSubmitInfo block {
++                    .sType              = VK_STRUCTURE_TYPE_SUBMIT_INFO,
++                    .pNext              = nullptr,
++                    .commandBufferCount = 1,
++                    .pCommandBuffers    = rr.blocks[k].address(),
++                };
++                VkResult r = m_device->graphics_queue().handle.Submit(block, *rr.fence_frame);
++                if (r == VK_SUCCESS) r = waitSlotFence(rr);
++                if (r == VK_SUCCESS) r = rr.fence_frame.Reset();
++                if (r != VK_SUCCESS) return r;
++            }
+             return m_device->graphics_queue().handle.Submit(sub_info, *rr.fence_frame);
+         }))
+         return;
+@@ -1647,7 +1688,8 @@ void VulkanRender::Impl::UpdateCameraFillMode(wallpaper::Scene&   scene,
+     auto height = m_device->out_extent().height;
+ 
+     if (width == 0) return;
+-    double sw = scene.ortho[0], sh = scene.ortho[1];
++    // The zoom keeps the edges of the picture out of sight while the camera shakes
++    double sw = scene.ortho[0] / scene.zoom, sh = scene.ortho[1] / scene.zoom;
+     double fboAspect = width / (double)height, sAspect = sw / sh;
+     // "global" is normally always created, but an empty/malformed scene that
+     // reaches fill-mode update would throw out_of_range from .at() onto the
+@@ -1707,6 +1749,8 @@ void VulkanRender::Impl::UpdateCameraFillMode(wallpaper::Scene&   scene,
+     }
+     gCam.Update();
+     gPerCam.Update();
++    scene.view[0] = gCam.Width();
++    scene.view[1] = gCam.Height();
+     scene.UpdateLinkedCamera("global");
+ }
+ 
+diff --git a/src/backend_scene/src/WPSceneParser.cpp b/src/backend_scene/src/WPSceneParser.cpp
+index b884802..4631c1e 100644
+--- a/src/backend_scene/src/WPSceneParser.cpp
++++ b/src/backend_scene/src/WPSceneParser.cpp
+@@ -1316,6 +1316,9 @@ void InitContext(ParseContext& context, fs::VFS& vfs, wpscene::WPScene& sc,
+                          sc.general.clearcolor[2] };
+     scene.ortho[0]   = sc.general.orthogonalprojection.width;
+     scene.ortho[1]   = sc.general.orthogonalprojection.height;
++    scene.zoom       = sc.general.zoom > 0.0f ? sc.general.zoom : 1.0f;
++    scene.view[0]    = scene.ortho[0];
++    scene.view[1]    = scene.ortho[1];
+     context.ortho_w  = scene.ortho[0];
+     context.ortho_h  = scene.ortho[1];
+     LOG_INFO("Scene ortho: %dx%d (auto=%d) clearColor=(%.3f,%.3f,%.3f)",

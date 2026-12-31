@@ -20,7 +20,12 @@ PLASMA = ("org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell")
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 IMAGE_PLUGIN = "org.kde.image"
 
-ENGINE_PLUGIN = "com.github.catsout.wallpaperEngineKde"
+# The first one that's installed. With the older one, big wallpapers can hang
+# the graphics card
+ENGINE_PLUGINS = (
+    "com.github.captsilver.wallpaperEngineKde",
+    "com.github.catsout.wallpaperEngineKde"
+)
 ENGINE_TYPES = {"scene", "video", "web"}
 ENGINE_FILE = "project.json"
 STEAM_DIR = join(HOME, ".steam", "steam")
@@ -51,15 +56,17 @@ def send_look() -> None:
     asyncio.create_task(asyncio.to_thread(copy_look))
 
 
-def has_engine() -> bool:
-    return any(
-        os.path.isdir(join(data, "plasma", "wallpapers", ENGINE_PLUGIN))
-        for data in (glib.get_user_data_dir(), *glib.get_system_data_dirs())
-    )
+def get_engine() -> str | None:
+    folders = (glib.get_user_data_dir(), *glib.get_system_data_dirs())
+    for plugin in ENGINE_PLUGINS:
+        for folder in folders:
+            if os.path.isdir(join(folder, "plasma", "wallpapers", plugin)):
+                return plugin
+    return None
 
 
 def get_engine_wallpapers() -> list[str]:
-    if not has_engine():
+    if get_engine() is None:
         return []
     libraries = {os.path.realpath(STEAM_DIR)}
     try:
@@ -136,19 +143,21 @@ def set_random_wallpaper() -> None:
 
 
 def get_plugin(path: str) -> tuple[str, dict[str, str]]:
-    if not is_engine(path):
-        return IMAGE_PLUGIN, {"Image": glib.filename_to_uri(path, None)}
+    engine = get_engine() if is_engine(path) else None
+    if engine is None:
+        image = get_image(path)
+        return IMAGE_PLUGIN, {"Image": glib.filename_to_uri(image, None)}
     project = load_project(path)
     folder = os.path.dirname(path)
     # The plugin wants scene.json here, even though it's inside scene.pkg
     file = join(folder, project.get("file") or "scene.json")
     kind = str(project.get("type") or "scene").lower()
-    # The older plugin makes a URL out of this one, and there these would end
-    # the path. The newer one wants a path, or looks for Steam by itself
+    # The plugin makes a URL out of this one, and there these would end the
+    # path
     library = path.split("/steamapps/")[0].translate(
         {ord(char): f"%{ord(char):02X}" for char in "%#?"}
     )
-    return ENGINE_PLUGIN, {
+    return engine, {
         "SteamLibraryPath": library,
         "WallpaperWorkShopId": os.path.basename(folder),
         "WallpaperSource": f"{glib.filename_to_uri(file, None)}+{kind}"

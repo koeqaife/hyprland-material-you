@@ -11,3 +11,6 @@ venv/
 /src/
 /pkg/
 /plasmayou/
+/wallpaper-engine/src/
+/wallpaper-engine/pkg/
+/wallpaper-engine/plasmayou-wallpaper-engine/

@@ -9,7 +9,7 @@ PlasmaYou is [HyprYou](https://github.com/koeqaife/hyprland-material-you) on KDE
 - **Its own session.** You pick PlasmaYou on the login screen. Normal Plasma keeps its panel, wallpaper, shortcuts and theme.
 - **Colors from your wallpaper** for KDE, Qt and GTK apps. There are [more themes](docs/themes.md) for terminals, Telegram and Discord.
 - **Automatic tiling** with ten workspaces on each monitor. Turn it off in the settings under Windows, and you have normal windows with titlebars.
-- **Animated wallpapers** from Wallpaper Engine, if you have its [KDE plugin](https://github.com/RainyPixel/wallpaper-engine-kde-plugin).
+- **Animated wallpapers** from Wallpaper Engine, with [a plugin](#animated-wallpapers).
 - **Settings for almost everything:** monitors, input, windows, effects, shortcuts, power and more.
 - **A matching lock screen and login screen.**
 
@@ -36,6 +36,8 @@ git restore PKGBUILD    # the last build wrote its version into it
 git pull
 paru -Bi .
 ```
+
+With the plugin for [animated wallpapers](#animated-wallpapers), run `paru -Bi wallpaper-engine` too.
 
 If PlasmaYou is running, log out and in again afterwards. The old version keeps running until then.
 
@@ -79,6 +81,22 @@ sudo systemctl disable sddm
 sudo systemctl enable plasmalogin
 ```
 
+### Animated wallpapers
+
+For these you need Wallpaper Engine from Steam (not Steam from Flatpak), and a plugin that shows its wallpapers in Plasma. Run this in the folder from above:
+
+```sh
+paru -Bi wallpaper-engine
+```
+
+Then log out and in again. Your wallpapers from Steam show up in the settings under Wallpaper.
+
+This is [CaptSilver's plugin](https://github.com/CaptSilver/wallpaper-engine-kde-plugin) with a few fixes, which are listed at the top of [the patch](wallpaper-engine/fixes.patch). It replaces `wallpaper-engine-kde-plugin` from the AUR. Pacman asks before it removes that one, and in normal Plasma you have to pick your wallpaper again then.
+
+The older plugin by catsout can stay for normal Plasma. PlasmaYou only uses it when this one isn't there, because big wallpapers can hang the graphics card with it.
+
+The wallpapers are muted, but the ones with audio bars move to your music. Each stops while a maximized or fullscreen window covers it. Some effects are still missing, the plugin has [a list of them](https://github.com/CaptSilver/wallpaper-engine-kde-plugin/wiki/Scene-Renderer).
+
 ### Uninstall
 
 1. If you use one of the terminal themes, turn it off in the settings. That brings your own config back.
@@ -90,6 +108,8 @@ sudo pacman -Rs plasmayou-git
 ```
 
 The `s` also removes what only PlasmaYou needed. One of those is KDE Rounded Corners, which would turn itself on in normal Plasma otherwise. Your PlasmaYou settings stay in `~/.config/plasmayou`.
+
+The plugin for animated wallpapers stays too, `sudo pacman -Rs plasmayou-wallpaper-engine` removes it.
 
 ## Shortcuts
 
@@ -164,8 +184,9 @@ Most of what you see is the work of [koeqaife](https://github.com/koeqaife), who
 - [Krohnkite](https://codeberg.org/anametologin/krohnkite) does the tiling.
 - [KDE Rounded Corners](https://github.com/matinlotfali/KDE-Rounded-Corners) does the corners, outlines and shadows.
 - [Astal](https://github.com/Aylur/astal) handles Bluetooth and sound.
+- [CaptSilver's plugin](https://github.com/CaptSilver/wallpaper-engine-kde-plugin) shows the wallpapers from Wallpaper Engine.
 - [gtk4-layer-shell](https://github.com/wmww/gtk4-layer-shell) puts the bar on the edge of the screen.
 
 ## License
 
-GPL-3.0, the same as HyprYou. PlasmaYou is a modified version of HyprYou 2.2.8, changed since December 2026. The Google Sans fonts are under the [SIL Open Font License](assets/fonts/OFL.txt).
+GPL-3.0, the same as HyprYou. PlasmaYou is a modified version of HyprYou 2.2.8, changed since December 2026. The Google Sans fonts are under the [SIL Open Font License](assets/fonts/OFL.txt). `wallpaper-engine/fixes.patch` is under GPL-2.0, like the plugin it changes.

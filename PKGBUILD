@@ -49,7 +49,7 @@ depends=(
 )
 
 optdepends=(
-  'wallpaper-engine-kde-plugin: animated wallpapers from Wallpaper Engine'
+  'plasmayou-wallpaper-engine: animated wallpapers from Wallpaper Engine, see the README'
   'sddm: the login screen'
   'konsole: the terminal, unless you pick another one in the settings'
   'dolphin: the file manager, unless you pick another one in the settings'

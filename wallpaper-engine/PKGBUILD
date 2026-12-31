@@ -1,0 +1,73 @@
+# Maintainer: SpeeNotPee
+# CaptSilver's plugin with fixes.patch on top. That's why it has a name of its
+# own, the one from the AUR would replace it otherwise
+pkgname=plasmayou-wallpaper-engine
+pkgver=1.6.0
+pkgrel=1
+pkgdesc="Wallpaper Engine wallpapers for KDE Plasma, with fixes for big ones and for several monitors"
+arch=('x86_64')
+url="https://github.com/CaptSilver/wallpaper-engine-kde-plugin"
+license=('GPL-2.0-only')
+options=('!debug')
+provides=('wallpaper-engine-kde-plugin')
+conflicts=('wallpaper-engine-kde-plugin')
+source=("$pkgname::git+$url.git#commit=029f490588973bad69a73f9e2bd7e182a117f839"
+        'fixes.patch')
+sha256sums=('SKIP'
+            'acefb6ac352e2f0e5bca15ed1563d655925ad44abb8826731541ccd8d307f5ff')
+
+depends=(
+  'plasma-workspace>=6.8'
+  'plasma5support'
+  'libplasma'
+  'plasma-activities'
+  'kconfig'
+  'kcmutils'
+  'kcoreaddons'
+  'kcrash'
+  'kglobalaccel'
+  'ki18n'
+  'kirigami'
+  'knotifications'
+  'kpackage'
+  'kwindowsystem'
+  'kxmlgui'
+  'qt6-5compat'
+  'qt6-base'
+  'qt6-declarative'
+  'qt6-webchannel'
+  'qt6-webengine'
+  'mpv'
+  'vulkan-icd-loader'
+  'libglvnd'
+  'libpulse'
+  'mesa'
+  'lz4'
+  'fontconfig'
+  'freetype2'
+)
+
+optdepends=(
+  'qt6-multimedia: the other way to play videos, in the settings of the plugin'
+)
+
+makedepends=('cmake' 'extra-cmake-modules' 'git' 'ninja' 'vulkan-headers')
+
+prepare() {
+  cd "$pkgname"
+  # --force also takes the patch out again, for a second build
+  git submodule update --init --recursive --force --depth 1
+  patch -p1 -i ../fixes.patch
+}
+
+build() {
+  cmake -S "$pkgname" -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+  install -d "$pkgdir/usr/share/licenses"
+  ln -s ../wek/licenses "$pkgdir/usr/share/licenses/$pkgname"
+}
