@@ -36,6 +36,11 @@ def get_mic_icon(*args: t.Any) -> str:
         return "mic"
 
 
+def uses_mic(recorder: wp.Node) -> bool:
+    """Wallpapers with audio bars only listen to the speakers"""
+    return recorder.get_pw_property("stream.capture.sink") != "true"
+
+
 streams = Ref[set[wp.Stream]](
     set(), name="audio_streams",
     types=(wp.Stream,)
@@ -169,7 +174,9 @@ class AudioService(Service):
         for node, container in targets.items():
             self.audio.connect(
                 f"{node}-added",
-                lambda _, n, c=container: c.value.add(n)
+                lambda _, n, c=container: (
+                    (c is not recorders or uses_mic(n)) and c.value.add(n)
+                )
             )
             self.audio.connect(
                 f"{node}-removed",
@@ -183,5 +190,5 @@ class AudioService(Service):
             microphones.value.add(microphone)
         for stream in self.audio.get_streams() or ():
             streams.value.add(stream)
-        for recorder in self.audio.get_recorders() or ():
+        for recorder in filter(uses_mic, self.audio.get_recorders() or ()):
             recorders.value.add(recorder)
