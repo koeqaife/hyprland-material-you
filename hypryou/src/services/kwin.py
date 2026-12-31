@@ -16,12 +16,16 @@ KEYBOARD = ("org.kde.keyboard", "/Layouts", "org.kde.KeyboardLayouts")
 # Everything with a monitor in it is keyed by connector name, like "eDP-1"
 
 clients = Ref[dict[str, "Client"]]({}, name="clients")
+# The main monitor comes first. Not a list, that would be new every time
+monitor_order = Ref[tuple[str, ...]]((), name="monitor_order")
 # The desktop each monitor shows
 active_workspaces = Ref[dict[str, int]]({}, name="active_workspaces")
 # The desktops that have windows on them, plus the one on screen
 used_workspaces = Ref[dict[str, set[int]]]({}, name="used_workspaces")
 # Monitors that show at least one window right now
 occupied_monitors = Ref[set[str]](set(), name="occupied_monitors")
+# Monitors where a window hides the wallpaper
+covered_monitors = Ref[set[str]](set(), name="covered_monitors")
 # Monitors with a fullscreen window on top
 fullscreen_monitors = Ref[set[str]](set(), name="fullscreen_monitors")
 
@@ -43,6 +47,7 @@ class ClientDict(t.TypedDict):
     desktops: list[int]
     screen: str
     fullscreen: bool
+    maximized: bool
     minimized: bool
 
 
@@ -104,6 +109,10 @@ def update(state: dict[str, t.Any]) -> None:
         screen["name"]: screen["desktop"] for screen in state["screens"]
     }
 
+    # When all of them are off, KWin has a stand-in that Plasma doesn't know
+    if "Placeholder-1" not in screens:
+        monitor_order.value = tuple(screens)
+
     known: dict[str, Client] = {}
     for window in windows:
         client = clients.value.get(window["id"])
@@ -127,6 +136,7 @@ def update(state: dict[str, t.Any]) -> None:
     }
 
     top: dict[str, ClientDict] = {}
+    covered: set[str] = set()
     for window in windows:
         current = screens.get(window["screen"])
         if (
@@ -135,7 +145,10 @@ def update(state: dict[str, t.Any]) -> None:
             and current in (window["desktops"] or [current])
         ):
             top[window["screen"]] = window
+            if window["fullscreen"] or window["maximized"]:
+                covered.add(window["screen"])
     occupied_monitors.value = set(top)
+    covered_monitors.value = covered
     fullscreen_monitors.value = {
         screen for screen, window in top.items() if window["fullscreen"]
     }

@@ -11,6 +11,7 @@ import typing as t
 from os.path import join
 from config import ASSETS_DIR, HOME, Settings, look_dir, wallpaper_dirs
 from repository import gdk, gio, glib
+from src.services import kwin
 from src.services.dbus import call, session_bus
 from utils.debounce import sync_debounce
 from utils.logger import logger
@@ -136,10 +137,38 @@ def get_all_wallpapers() -> list[str]:
     ]
 
 
-def set_random_wallpaper() -> None:
-    Settings().set(
-        "appearance.wallpaper", random.choice(get_all_wallpapers())
-    )
+def has_own(monitor: str) -> bool:
+    own = Settings().get("appearance.monitor_wallpapers")
+    return os.path.isfile(own.get(monitor, ""))
+
+
+def get_wallpaper(monitor: str) -> str:
+    settings = Settings()
+    if has_own(monitor):
+        return settings.get("appearance.monitor_wallpapers")[monitor]
+    return settings.get("appearance.wallpaper")
+
+
+def set_wallpaper(path: str, monitor: str = "") -> None:
+    """Without a monitor it's the default, for all that have none of their
+    own"""
+    settings = Settings()
+    if monitor:
+        own = settings.get("appearance.monitor_wallpapers")
+        settings.set("appearance.monitor_wallpapers", {**own, monitor: path})
+    else:
+        settings.set("appearance.wallpaper", path)
+
+
+def use_default(monitor: str) -> None:
+    settings = Settings()
+    own = dict(settings.get("appearance.monitor_wallpapers"))
+    own.pop(monitor, None)
+    settings.set("appearance.monitor_wallpapers", own)
+
+
+def set_random_wallpaper(monitor: str = "") -> None:
+    set_wallpaper(random.choice(get_all_wallpapers()), monitor)
 
 
 def get_plugin(path: str) -> tuple[str, dict[str, str]]:
@@ -164,67 +193,128 @@ def get_plugin(path: str) -> tuple[str, dict[str, str]]:
     }
 
 
-async def apply() -> None:
-    path = Settings().get("appearance.wallpaper")
-    if not os.path.isfile(path):
-        logger.warning("The wallpaper is gone: %s", path)
-        return
+def is_same(ours: str, saved: str) -> bool:
+    """KDE has its own way to write a URL into its files, and not noticing
+    that would load every wallpaper twice at login"""
+    first, second = (
+        gio.File.new_for_commandline_arg(text) for text in (ours, saved)
+    )
+    return first.equal(second)
+
+
+async def put(path: str, screen: int) -> bool:
     plugin, options = get_plugin(path)
-    monitors = gdk.Display.get_default().get_monitors()
-    for screen in range(monitors.get_n_items()):
-        try:
-            current = await call(*PLASMA, "wallpaper", "(u)", screen)
-            if all(
-                current.get(key) == value for key, value in options.items()
-            ) and current.get("wallpaperPlugin") == plugin:
+    for _ in range(20):
+        # It's empty until Plasma has made a desktop for a new monitor
+        current = await call(*PLASMA, "wallpaper", "(u)", screen)
+        if current:
+            break
+        await asyncio.sleep(1)
+    else:
+        return False
+    if current.get("wallpaperPlugin") != plugin or not all(
+        is_same(value, current.get(key, "")) for key, value in options.items()
+    ):
+        await call(
+            *PLASMA, "setWallpaper", "(sa{sv}u)", plugin,
+            {k: glib.Variant("s", v) for k, v in options.items()}, screen
+        )
+    return True
+
+
+async def apply() -> None:
+    default = Settings().get("appearance.wallpaper")
+    shown_on = ""
+    try:
+        # Plasma numbers them in the same order
+        for number, monitor in enumerate(kwin.monitor_order.value):
+            path = get_wallpaper(monitor)
+            if not os.path.isfile(path):
+                logger.warning("The wallpaper is gone: %s", path)
                 continue
-            await call(
-                *PLASMA, "setWallpaper", "(sa{sv}u)", plugin,
-                {k: glib.Variant("s", v) for k, v in options.items()}, screen
-            )
-        except glib.Error as e:
-            # Plasma hasn't made a desktop for this monitor yet
-            logger.warning(
-                "No wallpaper on screen %s: %s", screen, e.message
-            )
-    await save_for_lock(path)
+            if not await put(path, number):
+                logger.warning("Plasma has no desktop for %s", monitor)
+            elif path == default:
+                shown_on = shown_on or monitor
+    except glib.Error as e:
+        logger.warning("Plasma didn't take the wallpaper: %s", e.message)
+    await save_for_lock(default, shown_on)
 
 
-async def save_for_lock(path: str) -> None:
+# Which wallpaper the picture for the lock screen shows
+pictured = ""
+
+
+async def save_for_lock(path: str, monitor: str) -> None:
+    global pictured
     new = join(look_dir, "new.png")
     try:
-        if is_engine(path):
-            # Those are alive and the preview is tiny, so give Plasma some
-            # time to draw it and take a picture
-            await asyncio.sleep(5)
-            if Settings().get("appearance.wallpaper") != path:
-                return
-            monitor = gdk.Display.get_default().get_monitors().get_item(0)
-            size, scale = monitor.get_geometry(), monitor.get_scale()
-            await call(
-                *PLASMA, "grabContainmentImage", "(siis)",
-                monitor.get_connector(), round(size.width * scale),
-                round(size.height * scale), new
-            )
-        else:
+        if not is_engine(path):
             await asyncio.to_thread(shutil.copyfile, path, new)
+        elif not await take_picture(monitor, new):
+            if pictured == path:
+                return  # Better than the tiny preview
+            # Most are GIFs, and the login screen doesn't take those
+            gdk.Texture.new_from_filename(get_image(path)).save_to_png(new)
         os.replace(new, join(look_dir, "wallpaper"))
     except (glib.Error, OSError) as e:
         logger.warning("No wallpaper for the lock screen: %s", e)
     else:
+        pictured = path
         send_look()
 
 
-class WallpaperService(Service):
-    def start(self) -> None:
-        def update(*args: t.Any) -> None:
-            asyncio.create_task(apply())
+async def take_picture(name: str, file: str) -> bool:
+    """Of an animated wallpaper, if a monitor shows it"""
+    # That one needs the colors, and they need this file
+    from src.services.state import is_locked
 
-        Settings().watch("appearance.wallpaper", update, False)
+    monitor = next((
+        monitor for monitor in gdk.Display.get_default().get_monitors()
+        if monitor.get_connector() == name
+    ), None)
+    if monitor is None:
+        return False
+    # The first time a big one needs 6 seconds, and some have an intro. They
+    # only move while nothing hides them
+    seconds = 0
+    while seconds < 15:
+        await asyncio.sleep(1)
+        seconds += not (
+            is_locked.value or name in kwin.covered_monitors.value
+        )
+    size, scale = monitor.get_geometry(), monitor.get_scale()
+    try:
+        await call(
+            *PLASMA, "grabContainmentImage", "(siis)", name,
+            round(size.width * scale), round(size.height * scale), file
+        )
+    except glib.Error as e:
+        logger.warning("Plasma took no picture: %s", e.message)
+        return False
+    return True
+
+
+class WallpaperService(Service):
+    task: asyncio.Task[None] | None = None
+
+    def update(self, *args: t.Any) -> None:
+        if self.task:
+            self.task.cancel()
+        self.task = asyncio.create_task(apply())
+
+    def update_later(self, *args: t.Any) -> None:
+        # Plasma needs a moment to give a new monitor its desktop, and to swap
+        # them when another one is the main monitor
+        glib.timeout_add_seconds(3, self.update)
+
+    def start(self) -> None:
+        global pictured
+        pictured = Settings().get("appearance.wallpaper")  # At the last login
+        for key in ("wallpaper", "monitor_wallpapers"):
+            Settings().watch(f"appearance.{key}", self.update, False)
         gio.bus_watch_name_on_connection(
             session_bus, PLASMA[0], gio.BusNameWatcherFlags.NONE,
-            update, None
+            self.update, None
         )
-        gdk.Display.get_default().get_monitors().connect(
-            "items-changed", lambda *_: glib.timeout_add_seconds(3, update)
-        )
+        kwin.monitor_order.watch(self.update_later)

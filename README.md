@@ -9,7 +9,7 @@ PlasmaYou is [HyprYou](https://github.com/koeqaife/hyprland-material-you) on KDE
 - **Its own session.** You pick PlasmaYou on the login screen. Normal Plasma keeps its panel, wallpaper, shortcuts and theme.
 - **Colors from your wallpaper** for KDE, Qt and GTK apps. There are [more themes](docs/themes.md) for terminals, Telegram and Discord.
 - **Automatic tiling** with ten workspaces on each monitor. Turn it off in the settings under Windows, and you have normal windows with titlebars.
-- **Animated wallpapers** from Wallpaper Engine, with [a plugin](#animated-wallpapers).
+- **A wallpaper for each monitor.** Those from Wallpaper Engine work too, with [a plugin](#animated-wallpapers).
 - **Settings for almost everything:** monitors, input, windows, effects, shortcuts, power and more.
 - **A matching lock screen and login screen.**
 
@@ -135,11 +135,13 @@ The plugin for animated wallpapers stays too, `sudo pacman -Rs plasmayou-wallpap
 | `Meta` + `Shift` + `1` to `0` | Move the window to a workspace, and follow it |
 | `Meta` + `Ctrl` + `1` to `0` | Move the window to a workspace, and stay |
 | `Meta` + `Shift` + `S` | Screenshot of an area |
-| `Meta` + `Shift` + `W` | Random wallpaper |
+| `Meta` + `Shift` + `W` | Random default wallpaper |
 
 You can add shortcuts of your own too. With `%n%` one becomes ten, for the keys `1` to `0`. `%n%` in the command is the number then, and for the `0` it's 10, like with the workspaces.
 
-Your own images go into `~/Pictures/wallpapers`. For scripts, `plasmayouctl help` lists the commands behind the shortcuts. It only works while PlasmaYou is running, and exits with 1 when something went wrong.
+Your own images go into `~/Pictures/wallpapers`. With several monitors, pick one at the top of the Wallpaper page to give it its own. The others show the default one, and the colors, the lock screen and the login screen follow that one too. If it's animated, the lock screen and the login screen get their picture once no window has covered it for 15 seconds.
+
+For scripts, `plasmayouctl help` lists the commands behind the shortcuts. It only works while PlasmaYou is running, and exits with 1 when something went wrong.
 
 Logout, Restart and Shutdown in the power menu ask first, click again to confirm. In the clipboard history, the first click on a picture shows it, and the next one copies it.
 

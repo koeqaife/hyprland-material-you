@@ -70,6 +70,8 @@ default_settings: dict[str, t.Any] = {
     "appearance.dark_mode": True,
     # An image, or the project.json of a Wallpaper Engine wallpaper
     "appearance.wallpaper": f"{ASSETS_DIR}/default_wallpaper.jpg",
+    # For monitors that show another one: {"HDMI-A-1": "/a/path"}
+    "appearance.monitor_wallpapers": {},
     "appearance.scheme": "tonal_spot",
 
     "themes.kde": True,
@@ -186,8 +188,9 @@ default_settings: dict[str, t.Any] = {
     "bar_media_style": 0
 }
 
-# What has to be in these lists
+# What has to be in these lists, and in the pairs of dicts
 ENTRIES: dict[str, t.Callable[[t.Any], bool]] = {
+    "appearance.monitor_wallpapers": lambda pair: isinstance(pair[1], str),
     "disabled_keybinds": lambda entry: isinstance(entry, str),
     "custom_keybinds": lambda entry: (
         isinstance(entry, dict)
@@ -247,7 +250,8 @@ def read_settings() -> dict[str, t.Any]:
             logger.warning("Ignoring the setting %s: %r", key, value)
             del values[key]
         elif is_right := ENTRIES.get(key):
-            values[key] = [entry for entry in value if is_right(entry)]
+            entries = value.items() if isinstance(value, dict) else value
+            values[key] = type(value)(filter(is_right, entries))
             if values[key] != value:
                 logger.warning("Ignoring some of %s: %r", key, value)
     return values

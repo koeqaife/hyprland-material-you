@@ -51,7 +51,7 @@ HELP = {
     "screenshot": "Take screenshot: region, active, window, all",
     "help": "Show this help",
     "settings": "Open settings, on a page: {}",
-    "wallpaper": "Change wallpapers: path to an image, or 'random'",
+    "wallpaper": "Change default wallpaper: path to an image, or 'random'",
     "toggle_animations": "Toggle all animations",
     "move_window": "Moves window to workspace and follows it: number",
     "move_window_silent": "Moves window to workspace: number",

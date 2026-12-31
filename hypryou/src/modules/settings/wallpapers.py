@@ -11,9 +11,13 @@ from utils.styles import toggle_css_class
 import threading
 import typing as t
 import weakref
+from src.modules.settings.base import DropdownItem, DropdownRow
+from src.services import kwin
 from src.services.apps import open_uri
 from src.services.wallpaper import get_all_wallpapers, get_image, get_title
-from src.services.wallpaper import set_random_wallpaper
+from src.services.wallpaper import get_wallpaper, has_own
+from src.services.wallpaper import set_random_wallpaper, set_wallpaper
+from src.services.wallpaper import use_default
 from utils.debounce import sync_debounce
 from utils_cy.levenshtein import compute_score
 import src.widget as widget
@@ -113,6 +117,12 @@ def spawn_thumbnail_process(
             task_lock.release()
 
 
+def get_monitor(child: gtk.Widget) -> str:
+    """The one that's picked at the top of the page"""
+    page = child.get_ancestor(WallpapersPage)
+    return t.cast(WallpapersPage, page).list.monitor
+
+
 class WallpaperCard(gtk.Button):
     __gtype_name__ = "SettingsWallpaperCard"
 
@@ -121,7 +131,6 @@ class WallpaperCard(gtk.Button):
         file: str
     ) -> None:
         self.path = file
-        self.settings = Settings()
         self.box = gtk.Box(
             orientation=gtk.Orientation.VERTICAL,
             vexpand=True,
@@ -152,7 +161,7 @@ class WallpaperCard(gtk.Button):
         self.handler = self.connect("clicked", self.on_clicked)
 
     def on_clicked(self, *args: t.Any) -> None:
-        self.settings.set("appearance.wallpaper", self.path)
+        set_wallpaper(self.path, get_monitor(self))
 
     def load_image(self) -> None:
         thumb_path = get_thumbnail_path(self.path)
@@ -189,11 +198,13 @@ class WallpapersList(gtk.Box):
             orientation=gtk.Orientation.VERTICAL
         )
         self.items: dict[str, WallpaperCard] = {}
-        self._last_active: tuple[str, WallpaperCard] | None = None
+        self._last_active: WallpaperCard | None = None
+        self.monitor = ""
         self.load_all()
-        self.settings_handler = self.settings.watch(
-            "appearance.wallpaper", self.on_wallpaper_update, False
-        )
+        self.settings_handlers = [
+            self.settings.watch(f"appearance.{key}", self.mark_active, False)
+            for key in ("wallpaper", "monitor_wallpapers")
+        ]
 
         self.search_box = gtk.Box(
             css_classes=("misc--search", "search")
@@ -227,23 +238,18 @@ class WallpapersList(gtk.Box):
             if score >= THRESHOLD:
                 self.flow_box.append(item)
 
-    def on_wallpaper_update(self, new: str) -> None:
+    def mark_active(self, *args: t.Any) -> None:
         if self._last_active:
-            toggle_css_class(self._last_active[1], "active", False)
-        new_active = self.items.get(new)
-        if new_active:
-            toggle_css_class(new_active, "active", True)
-            self._last_active = (new, new_active)
+            toggle_css_class(self._last_active, "active", False)
+        self._last_active = self.items.get(get_wallpaper(self.monitor))
+        if self._last_active:
+            toggle_css_class(self._last_active, "active", True)
 
     def update_all(self) -> None:
         def _callback() -> None:
             for item in self.items.values():
                 item.load_image()
-
-            current_wallpaper = self.settings.get(
-                "appearance.wallpaper"
-            )
-            self.on_wallpaper_update(current_wallpaper)
+            self.mark_active()
 
         glib.idle_add(_callback)
 
@@ -260,7 +266,8 @@ class WallpapersList(gtk.Box):
     def destroy(self) -> None:
         for item in self.items.values():
             item.destroy()
-        self.settings.unwatch(self.settings_handler)
+        for handler in self.settings_handlers:
+            self.settings.unwatch(handler)
         self.entry.disconnect(self.entry_handler)
 
 
@@ -272,6 +279,11 @@ class Actions(gtk.Box):
             css_classes=("actions-box",),
             halign=gtk.Align.END
         )
+        self.default_button = gtk.Button(
+            css_classes=("text",),
+            label="Use default",
+            visible=False
+        )
         self.random_button = gtk.Button(
             css_classes=("text",),
             label="Random"
@@ -282,13 +294,17 @@ class Actions(gtk.Box):
         )
 
         self.button_handlers = {
+            self.default_button: self.default_button.connect(
+                "clicked", lambda *_: use_default(get_monitor(self))
+            ),
             self.random_button: self.random_button.connect(
-                "clicked", lambda *_: set_random_wallpaper()
+                "clicked", lambda *_: set_random_wallpaper(get_monitor(self))
             ),
             self.view_folder_button: self.view_folder_button.connect(
                 "clicked", self.open_folder
             )
         }
+        self.append(self.default_button)
         self.append(self.random_button)
         self.append(self.view_folder_button)
 
@@ -314,10 +330,53 @@ class WallpapersPage(gtk.Box):
         )
         self.list = WallpapersList()
         self.actions = Actions()
+        self.selector = DropdownRow(
+            "Monitor",
+            "Those without their own show the default, which also sets the "
+            "colors and the lock screen",
+            items=[], on_selected=self.on_select_monitor
+        )
         self.scrollable.set_child(self.list)
+        self.append(self.selector)
         self.append(self.scrollable)
         self.append(self.actions)
 
+        self.monitors_handler = kwin.monitor_order.watch(self.update_monitors)
+        self.own_handler = Settings().watch(
+            "appearance.monitor_wallpapers", self.update_actions, False
+        )
+        self.update_monitors()
+
+    def update_monitors(self, *args: t.Any) -> None:
+        names = kwin.monitor_order.value
+        selected = self.list.monitor
+        # This picks the default again
+        self.selector.set_items([
+            DropdownItem("", "Default"),
+            *(DropdownItem(name, name) for name in names)
+        ])
+        self.selector.set_current(selected)
+        # With one monitor there's nothing to pick, unless it's picked already
+        # or has its own, and somebody wants to change that
+        self.selector.set_visible(
+            len(names) > 1 or self.list.monitor != ""
+            or any(map(has_own, names))
+        )
+
+    def on_select_monitor(self, row: DropdownRow, item: DropdownItem) -> None:
+        if item is not None:
+            self.list.monitor = item.value
+            self.list.mark_active()
+            self.update_actions()
+
+    def update_actions(self, *args: t.Any) -> None:
+        self.actions.default_button.set_visible(
+            has_own(self.list.monitor)
+        )
+
     def destroy(self) -> None:
+        kwin.monitor_order.unwatch(self.monitors_handler)
+        Settings().unwatch(self.own_handler)
+        self.selector.destroy()
         self.list.destroy()
         self.actions.destroy()
